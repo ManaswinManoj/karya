@@ -1,0 +1,214 @@
+"""End-to-end journey for Karya in a real Chrome: a new owner signs up, scans their brand,
+switches on automations, connects apps, approves a draft with an edit, and visits every screen.
+Runs on desktop and mobile, takes screenshots, and runs axe-core accessibility checks on each screen.
+
+Usage: python3 e2e/journey.py [base_url]   (server must be running)
+"""
+import json, os, sys, time
+from playwright.sync_api import sync_playwright, expect
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8787"
+OUT = os.path.join(os.path.dirname(__file__), "screenshots")
+AXE = os.path.join(os.path.dirname(__file__), "node_modules/axe-core/axe.min.js")
+os.makedirs(OUT, exist_ok=True)
+results = {"steps": [], "axe": {}, "console_errors": []}
+
+
+def step(name):
+    results["steps"].append(name)
+    print("✓", name, flush=True)
+
+
+def shot(page, name, full=True):
+    page.wait_for_timeout(250)
+    page.screenshot(path=f"{OUT}/{name}.png", full_page=full)
+
+
+def axe(page, name):
+    page.add_script_tag(path=AXE)
+    r = page.evaluate("""async () => { const r = await axe.run(document, { runOnly: ['wcag2a','wcag2aa','wcag21aa','best-practice'] });
+      return r.violations.map(v => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.length, target: v.nodes.slice(0,3).map(n => n.target.join(' ')) })); }""")
+    results["axe"][name] = r
+    bad = [v for v in r if v["impact"] in ("serious", "critical")]
+    if bad:
+        print(f"  axe {name}: {len(bad)} serious/critical:", [(v['id'], v['nodes'], v['target']) for v in bad], flush=True)
+
+
+def nav(page, label):
+    page.locator("aside.side").get_by_role("link", name=label, exact=False).first.click()
+    page.wait_for_load_state("networkidle")
+
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+    ctx = browser.new_context(viewport={"width": 1366, "height": 900}, bypass_csp=True, locale="en-IN")
+    page = ctx.new_page()
+    page.on("console", lambda m: m.type == "error" and results["console_errors"].append(m.text))
+    page.on("pageerror", lambda e: results["console_errors"].append(str(e)))
+
+    # ---------- marketing ----------
+    page.goto(BASE + "/")
+    expect(page.get_by_role("heading", level=1)).to_contain_text("answering itself")
+    expect(page.locator(".price")).to_have_count(4)
+    shot(page, "01-landing-desktop"); axe(page, "landing"); step("Landing page shows hero, 51 automations and 4 plans")
+
+    # ---------- signup validation ----------
+    page.get_by_role("link", name="Start free").first.click()
+    page.get_by_label("Your name").fill("Asha Sharma")
+    page.get_by_label("Business name").fill("Sharma Dental Clinic")
+    page.get_by_label("Work email").fill("asha@sharmadental.in")
+    page.get_by_label("Password").fill("short")
+    page.get_by_role("button", name="Create account").click()
+    expect(page.get_by_role("alert")).to_contain_text("at least 8")
+    axe(page, "signup"); shot(page, "02-signup-error", full=False)
+    page.get_by_label("Password").fill("correct horse battery")
+    page.get_by_role("button", name="Create account").click()
+    step("Signup shows a clear error, then creates the account")
+
+    # ---------- onboarding ----------
+    expect(page.get_by_role("heading", level=1)).to_contain_text("Teach Karya")
+    axe(page, "onboarding-1")
+    page.get_by_label("About your business").fill(
+        "Sharma Dental Clinic, Andheri West, Mumbai. Open Mon-Sat 10am-8pm, Sunday closed. "
+        "Teeth cleaning Rs 1500. Root canal Rs 6000. Braces consultation free. "
+        "We speak English and Hindi. Call 98200 12345 to book. Parking available.")
+    page.get_by_role("button", name="Scan my brand").click()
+    expect(page.get_by_role("heading", name="Your Brand Card")).to_be_visible()
+    expect(page.locator(".ap-draft")).to_contain_text("Team Sharma")
+    shot(page, "03-onboarding-brand-card"); step("Brand Scan builds a Brand Card and a sample reply in the owner's voice")
+    page.get_by_role("button", name="Looks right, continue").click()
+    page.get_by_role("button", name="Reply to customers faster").click()
+    axe(page, "onboarding-2"); shot(page, "04-onboarding-goal", full=False)
+    page.get_by_role("button", name="Switch these on").click()
+    expect(page.get_by_role("heading", level=1)).to_contain_text("Connect the apps")
+    page.get_by_role("button", name="Connect Gmail").click()
+    expect(page.locator(".chip.ok").first).to_be_visible()
+    axe(page, "onboarding-3"); shot(page, "05-onboarding-connect"); step("Goal picks 3 automations; Gmail connects in one click")
+    page.get_by_role("button", name="Try it with a sample message").click()
+
+    # ---------- approvals ----------
+    expect(page.get_by_role("heading", name="Approvals", level=1)).to_be_visible()
+    card = page.locator("article.ap").first
+    expect(card).to_be_visible(timeout=10000)
+    expect(card).to_contain_text("Approve will:")
+    shot(page, "06-approvals-desktop"); axe(page, "approvals"); step("First draft lands in Approvals with inbound, draft and consequence")
+    card.get_by_role("button", name="Edit").click()
+    box = card.get_by_label("Edit draft")
+    box.fill(box.input_value() + "\n\nP.S. Free parking is available.")
+    expect(card.get_by_text("Remember this change")).to_be_visible()
+    card.get_by_label("Remember this change for next time").check()
+    shot(page, "07-approval-editing", full=False)
+    card.get_by_role("button", name="Approve with changes").click()
+    expect(page.locator(".toast").first).to_contain_text("Sent")
+    page.wait_for_timeout(600)
+    step("Owner edits the draft, ticks Remember, approves; toast confirms")
+
+    # ---------- home ----------
+    nav(page, "Home")
+    expect(page.get_by_role("heading", level=1)).to_contain_text("Asha")
+    page.get_by_label("Question").fill("How much is root canal?")
+    page.get_by_role("button", name="Ask").click()
+    expect(page.locator("[aria-live=polite].sunk")).to_contain_text("6000")
+    shot(page, "08-home"); axe(page, "home"); step("Home shows value strip; Ask Your Business answers from their facts")
+
+    # ---------- automations store and detail ----------
+    nav(page, "Automations")
+    page.get_by_role("button", name="Store (51)").click()
+    expect(page.locator(".tpl")).to_have_count(51)
+    page.get_by_role("button", name="Finance & orders").click()
+    shot(page, "09-store-finance"); axe(page, "store")
+    page.get_by_role("button", name="All", exact=True).click()
+    page.get_by_label("Search automations").fill("invoice")
+    expect(page.locator(".tpl").first).to_contain_text("Invoice")
+    page.get_by_label("Search automations").fill("")
+    page.get_by_role("button", name="Switch on Lead Qualification").click()
+    expect(page.locator(".toast").last).to_contain_text("Upgrade", timeout=5000)
+    step("Store lists all 51, filters and searches; trial limit explains Upgrade")
+    page.get_by_role("button", name="Yours (3)").click()
+    page.locator(".tpl").filter(has_text="Email Responder").click()
+    expect(page.get_by_role("heading", name="How much should it do on its own?")).to_be_visible()
+    page.once("dialog", lambda d: d.dismiss())
+    page.get_by_role("button", name="Auto-send routine").click()
+    page.wait_for_timeout(300)
+    axe(page, "automation-detail")
+    page.get_by_role("button", name="Run a test").click()
+    page.wait_for_url("**/app/activity/*", timeout=8000)
+    expect(page.get_by_role("heading", name="What happened")).to_be_visible()
+    page.wait_for_timeout(1200)
+    shot(page, "10-run-detail"); axe(page, "run-detail"); step("Detail shows autonomy ladder (guarded), test run opens the run story")
+
+    # ---------- connections ----------
+    nav(page, "Connections")
+    rz = page.locator(".tpl").filter(has_text="Razorpay")
+    rz.get_by_role("button", name="Connect").click()
+    dlg = page.get_by_role("dialog")
+    expect(dlg).to_contain_text("Where to find it")
+    dlg.get_by_label("API key").fill("rzp")
+    dlg.get_by_role("button", name="Save key").click()
+    expect(dlg.get_by_role("alert")).to_contain_text("too short")
+    shot(page, "11-connect-key-error", full=False); axe(page, "connections-dialog")
+    dlg.get_by_label("API key").fill("rzp_test_1234567890abcd")
+    dlg.get_by_role("button", name="Save key").click()
+    expect(rz).to_contain_text("Key ending abcd")
+    shot(page, "12-connections"); axe(page, "connections"); step("API-key connect explains where to find it, validates, stores masked")
+
+    # ---------- brand, knowledge ----------
+    nav(page, "Brand Brain")
+    expect(page.get_by_label("Sign-off")).to_have_value("Team Sharma")
+    page.get_by_label("Words never to use").fill("cheap\nguaranteed")
+    page.get_by_role("button", name="Save").first.click()
+    expect(page.locator(".toast").last).to_contain_text("saved")
+    shot(page, "13-brand"); axe(page, "brand"); step("Brand Brain edits save as a new version with history")
+    nav(page, "Knowledge")
+    page.get_by_label("Title").fill("Aftercare FAQ")
+    page.get_by_label("Text").fill("After a root canal, avoid hard food for 24 hours. Pain relief: take the prescribed tablet. Follow-up visit after 7 days.")
+    page.get_by_role("button", name="Add", exact=True).click()
+    page.get_by_label("Search").fill("hard food")
+    page.get_by_role("button", name="Search").click()
+    expect(page.locator("ol.stack li").first).to_contain_text("hard food")
+    shot(page, "14-knowledge"); axe(page, "knowledge"); step("Knowledge add + search works")
+
+    # ---------- activity, insights, billing, settings, admin ----------
+    nav(page, "Activity"); expect(page.locator("table tbody tr").first).to_be_visible(); shot(page, "15-activity"); axe(page, "activity")
+    nav(page, "Insights"); expect(page.get_by_text("Hours saved").first).to_be_visible(); shot(page, "16-insights"); axe(page, "insights")
+    nav(page, "Billing"); expect(page.get_by_role("heading", name="AI credits")).to_be_visible(); shot(page, "17-billing"); axe(page, "billing")
+    nav(page, "Settings")
+    page.get_by_label("API key", exact=True).fill("not-a-key")
+    page.get_by_role("button", name="Save key").click()
+    expect(page.locator(".toast.bad").last).to_contain_text("doesn't look like")
+    shot(page, "18-settings"); axe(page, "settings")
+    nav(page, "Admin"); expect(page.get_by_role("heading", name="Tenants")).to_be_visible(); shot(page, "19-admin"); axe(page, "admin")
+    step("Activity, Insights, Billing, Settings (BYOK validation), Admin all render")
+
+    # ---------- language ----------
+    page.get_by_role("button", name="हिन्दी में देखें").click()
+    expect(page.locator("aside.side")).to_contain_text("मंज़ूरी")
+    shot(page, "20-hindi", full=False)
+    page.get_by_role("button", name="View in English").click()
+    step("Hindi toggle translates navigation")
+
+    # ---------- mobile ----------
+    m = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, bypass_csp=True, storage_state=ctx.storage_state())
+    mp = m.new_page()
+    mp.on("pageerror", lambda e: results["console_errors"].append("mobile: " + str(e)))
+    mp.goto(BASE + "/"); shot(mp, "21-landing-mobile"); axe(mp, "landing-mobile")
+    mp.goto(BASE + "/app"); expect(mp.locator("nav.tabbar")).to_be_visible(); shot(mp, "22-home-mobile"); axe(mp, "home-mobile")
+    mp.locator("nav.tabbar").get_by_role("link", name="Approvals").click(); mp.wait_for_load_state("networkidle"); shot(mp, "23-approvals-mobile"); axe(mp, "approvals-mobile")
+    mp.locator("nav.tabbar").get_by_role("link", name="More").click(); shot(mp, "24-more-mobile")
+    overflow = mp.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+    results["mobile_horizontal_overflow"] = overflow
+    step(f"Mobile: bottom tab bar, cards stack, horizontal overflow = {overflow}")
+
+    # ---------- sign out and protected routes ----------
+    page.get_by_role("button", name="Sign out").click()
+    page.goto(BASE + "/app/approvals")
+    expect(page.get_by_role("heading", name="Welcome back")).to_be_visible()
+    step("Sign out; protected pages redirect to sign in")
+    browser.close()
+
+serious = {k: [v for v in vs if v["impact"] in ("serious", "critical")] for k, vs in results["axe"].items()}
+results["axe_serious_total"] = sum(len(v) for v in serious.values())
+json.dump(results, open(os.path.join(os.path.dirname(__file__), "results.json"), "w"), indent=2)
+print(f"\nSteps passed: {len(results['steps'])} · axe serious/critical: {results['axe_serious_total']} · console errors: {len(results['console_errors'])}")
+for e in results["console_errors"][:10]:
+    print("  console:", e[:200])

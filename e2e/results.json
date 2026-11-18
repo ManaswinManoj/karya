@@ -1,0 +1,115 @@
+{
+  "steps": [
+    "Landing page shows hero, 51 automations and 4 plans",
+    "Signup shows a clear error, then creates the account",
+    "Brand Scan builds a Brand Card and a sample reply in the owner's voice",
+    "Goal picks 3 automations; Gmail connects in one click",
+    "First draft lands in Approvals with inbound, draft and consequence",
+    "Owner edits the draft, ticks Remember, approves; toast confirms",
+    "Home shows value strip; Ask Your Business answers from their facts",
+    "Store lists all 51, filters and searches; trial limit explains Upgrade",
+    "Detail shows autonomy ladder (guarded), test run opens the run story",
+    "API-key connect explains where to find it, validates, stores masked",
+    "Brand Brain edits save as a new version with history",
+    "Knowledge add + search works",
+    "Activity, Insights, Billing, Settings (BYOK validation), Admin all render",
+    "Hindi toggle translates navigation",
+    "Mobile: bottom tab bar, cards stack, horizontal overflow = False",
+    "Sign out; protected pages redirect to sign in"
+  ],
+  "axe": {
+    "landing": [],
+    "signup": [],
+    "onboarding-1": [],
+    "onboarding-2": [],
+    "onboarding-3": [],
+    "approvals": [
+      {
+        "id": "heading-order",
+        "impact": "moderate",
+        "help": "Heading levels should only increase by one",
+        "nodes": 1,
+        "target": [
+          "#h-ap_rDiWQB1Pf4DO"
+        ]
+      }
+    ],
+    "home": [],
+    "store": [
+      {
+        "id": "heading-order",
+        "impact": "moderate",
+        "help": "Heading levels should only increase by one",
+        "nodes": 1,
+        "target": [
+          ".card.tpl:nth-child(1) > h3"
+        ]
+      }
+    ],
+    "automation-detail": [
+      {
+        "id": "empty-table-header",
+        "impact": "minor",
+        "help": "Table header text should not be empty",
+        "nodes": 1,
+        "target": [
+          "th:nth-child(4)"
+        ]
+      }
+    ],
+    "run-detail": [],
+    "connections-dialog": [],
+    "connections": [],
+    "brand": [
+      {
+        "id": "empty-table-header",
+        "impact": "minor",
+        "help": "Table header text should not be empty",
+        "nodes": 1,
+        "target": [
+          "th:nth-child(4)"
+        ]
+      }
+    ],
+    "knowledge": [
+      {
+        "id": "empty-table-header",
+        "impact": "minor",
+        "help": "Table header text should not be empty",
+        "nodes": 1,
+        "target": [
+          "th:nth-child(5)"
+        ]
+      }
+    ],
+    "activity": [],
+    "insights": [],
+    "billing": [],
+    "settings": [],
+    "admin": [],
+    "landing-mobile": [],
+    "home-mobile": [],
+    "approvals-mobile": [
+      {
+        "id": "heading-order",
+        "impact": "moderate",
+        "help": "Heading levels should only increase by one",
+        "nodes": 1,
+        "target": [
+          "#h-ap_rOzOBEQ3-oKH"
+        ]
+      }
+    ]
+  },
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+    "Failed to load resource: the server responded with a status of 402 (Payment Required)",
+    "Failed to load resource: the server responded with a status of 409 (Conflict)",
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "mobile_horizontal_overflow": false,
+  "axe_serious_total": 0
+}

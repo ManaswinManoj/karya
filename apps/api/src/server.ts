@@ -1,0 +1,506 @@
+// Karya API: one process serving the JSON API, inbound webhooks, the MCP endpoint and the built web app.
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { join, extname, normalize } from 'node:path';
+import { timingSafeEqual } from 'node:crypto';
+import { openDb, now, type DB } from './db.ts';
+import { id, token, sha256, hashPassword, checkPassword, seal } from './crypto.ts';
+import {
+  startRun, decideApproval, getBrand, saveBrand, balance, ledgerAdd, audit, insights, keysFor, startWorker, kick, runsThisMonth, DEFAULT_BRAND,
+} from './runner.ts';
+import { handleMcp } from './mcp.ts';
+import {
+  TEMPLATES, templateById, CATEGORIES, PROVIDERS, PLANS, planById, brandFromText, chunk, search, fetchPage, runAiStep, DEFAULT_ROUTING, MODELS,
+} from '../../../packages/core/src/index.ts';
+
+type Ctx = { req: IncomingMessage; res: ServerResponse; db: DB; body: any; params: Record<string, string>; user?: any; ws?: string; query: URLSearchParams };
+type Handler = (c: Ctx) => Promise<unknown> | unknown;
+class HttpError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
+
+const WEB_DIST = join(import.meta.dirname, '../../web/dist');
+const MAX_BODY = 1_000_000;
+const SESSION_DAYS = 14;
+
+// ---------- tiny router ----------
+const routes: { method: string; parts: string[]; auth: 'none' | 'user' | 'admin'; h: Handler }[] = [];
+const route = (method: string, path: string, auth: 'none' | 'user' | 'admin', h: Handler) => routes.push({ method, parts: path.split('/').filter(Boolean), auth, h });
+
+function match(method: string, path: string) {
+  const segs = path.split('/').filter(Boolean);
+  for (const r of routes) {
+    if (r.method !== method || r.parts.length !== segs.length) continue;
+    const params: Record<string, string> = {};
+    if (r.parts.every((p, i) => (p.startsWith(':') ? ((params[p.slice(1)] = decodeURIComponent(segs[i])), true) : p === segs[i]))) return { r, params };
+  }
+  return null;
+}
+
+// ---------- rate limiting (token bucket, in memory) ----------
+const buckets = new Map<string, { tokens: number; at: number }>();
+function allow(key: string, perMinute: number): boolean {
+  const t = Date.now(), b = buckets.get(key) ?? { tokens: perMinute, at: t };
+  b.tokens = Math.min(perMinute, b.tokens + ((t - b.at) / 60000) * perMinute); b.at = t;
+  if (b.tokens < 1) { buckets.set(key, b); return false; }
+  b.tokens -= 1; buckets.set(key, b); return true;
+}
+
+// ---------- auth helpers ----------
+const cookie = (req: IncomingMessage, name: string) => req.headers.cookie?.split(';').map((s) => s.trim().split('=')).find(([k]) => k === name)?.[1];
+
+function sessionUser(db: DB, req: IncomingMessage) {
+  const t = cookie(req, 'karya_session');
+  if (!t) return null;
+  const s = db.prepare('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?').get(sha256(t), Date.now()) as any;
+  if (!s) return null;
+  const user = db.prepare('SELECT id, email, name, is_admin FROM users WHERE id = ?').get(s.user_id) as any;
+  return user ? { user, ws: s.workspace_id as string } : null;
+}
+
+function newSession(c: Ctx, userId: string, ws: string) {
+  const t = token();
+  c.db.prepare('INSERT INTO sessions (token_hash, user_id, workspace_id, expires_at) VALUES (?, ?, ?, ?)').run(sha256(t), userId, ws, Date.now() + SESSION_DAYS * 86400000);
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  c.res.setHeader('set-cookie', `karya_session=${t}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}`);
+}
+
+export function apiKeyWorkspace(db: DB, req: IncomingMessage): string | null {
+  const h = req.headers.authorization ?? '';
+  if (!h.startsWith('Bearer kar_')) return null;
+  const r = db.prepare('SELECT workspace_id FROM api_keys WHERE key_hash = ?').get(sha256(h.slice(7))) as any;
+  return r?.workspace_id ?? null;
+}
+
+const str = (v: unknown, name: string, max = 5000): string => {
+  if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `${name} is required`);
+  if (v.length > max) throw new HttpError(400, `${name} is too long`);
+  return v.trim();
+};
+
+// ---------- public catalogue (marketing site) ----------
+route('GET', '/api/public/catalog', 'none', () => ({
+  plans: PLANS.filter((p) => p.id !== 'trial'),
+  categories: CATEGORIES.map((cat) => ({ name: cat, automations: TEMPLATES.filter((t) => t.category === cat).map((t) => ({ num: t.num, name: t.name, outcome: t.outcome })) })),
+  apps: PROVIDERS.map((p) => p.name),
+}));
+
+// ---------- auth & onboarding ----------
+route('POST', '/api/auth/signup', 'none', (c) => {
+  const email = str(c.body.email, 'email', 200).toLowerCase(), name = str(c.body.name, 'name', 100), pw = str(c.body.password, 'password', 200);
+  const business = str(c.body.business, 'business name', 120);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'enter a valid email');
+  if (pw.length < 8) throw new HttpError(400, 'password must be at least 8 characters');
+  if (c.db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw new HttpError(409, 'an account with this email already exists');
+  const uid = id('usr'), ws = id('ws');
+  const isFirst = !c.db.prepare('SELECT 1 FROM users LIMIT 1').get();
+  c.db.prepare('INSERT INTO users (id, email, name, pw_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid, email, name, hashPassword(pw), isFirst || email === process.env.KARYA_ADMIN_EMAIL ? 1 : 0, now());
+  c.db.prepare('INSERT INTO workspaces (id, name, industry, settings, created_at) VALUES (?, ?, ?, ?, ?)').run(ws, business, String(c.body.industry ?? 'other'), JSON.stringify({ maxDiscount: 10, goal: c.body.goal ?? '' }), now());
+  c.db.prepare('INSERT INTO members (user_id, workspace_id, role) VALUES (?, ?, ?)').run(uid, ws, 'owner');
+  ledgerAdd(c.db, ws, planById('trial').credits, 'Trial credits');
+  saveBrand(c.db, ws, DEFAULT_BRAND(business), 'Created');
+  audit(c.db, ws, uid, 'workspace.created', { business });
+  newSession(c, uid, ws);
+  return { ok: true };
+});
+
+route('POST', '/api/auth/login', 'none', (c) => {
+  const email = str(c.body.email, 'email', 200).toLowerCase(), pw = str(c.body.password, 'password', 200);
+  const u = c.db.prepare('SELECT * FROM users WHERE email = ?').get(email) as any;
+  if (!u || !checkPassword(pw, u.pw_hash)) throw new HttpError(401, 'email or password is wrong');
+  const m = c.db.prepare('SELECT workspace_id FROM members WHERE user_id = ? LIMIT 1').get(u.id) as any;
+  newSession(c, u.id, m.workspace_id);
+  return { ok: true };
+});
+
+route('POST', '/api/auth/logout', 'user', (c) => {
+  const t = cookie(c.req, 'karya_session');
+  if (t) c.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(t));
+  c.res.setHeader('set-cookie', 'karya_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  return { ok: true };
+});
+
+route('GET', '/api/me', 'user', (c) => {
+  const w = c.db.prepare('SELECT * FROM workspaces WHERE id = ?').get(c.ws!) as any;
+  const plan = planById(w.plan);
+  return {
+    user: c.user, workspace: { id: w.id, name: w.name, industry: w.industry, plan: plan.id, planName: plan.name, settings: JSON.parse(w.settings), paused: !!w.paused },
+    credits: balance(c.db, c.ws!), runsThisMonth: runsThisMonth(c.db, c.ws!), limits: plan,
+    onboarded: !!c.db.prepare('SELECT 1 FROM automations WHERE workspace_id = ? LIMIT 1').get(c.ws!),
+    byok: keysFor(c.db, c.ws!).byok,
+  };
+});
+
+route('PATCH', '/api/workspace', 'user', (c) => {
+  const w = c.db.prepare('SELECT settings FROM workspaces WHERE id = ?').get(c.ws!) as any;
+  const s = { ...JSON.parse(w.settings) };
+  if (c.body.maxDiscount !== undefined) s.maxDiscount = Math.max(0, Math.min(100, Number(c.body.maxDiscount)));
+  if (Array.isArray(c.body.allowedDomains)) s.allowedDomains = c.body.allowedDomains.map(String).slice(0, 50);
+  if (typeof c.body.language === 'string') s.language = c.body.language;
+  c.db.prepare('UPDATE workspaces SET settings = ? WHERE id = ?').run(JSON.stringify(s), c.ws!);
+  audit(c.db, c.ws!, c.user.id, 'workspace.settings', s);
+  return { settings: s };
+});
+
+// Brand Scan: website (Firecrawl if a key is saved) or pasted text -> Brand Card + knowledge.
+route('POST', '/api/brand/scan', 'user', async (c) => {
+  const w = c.db.prepare('SELECT name FROM workspaces WHERE id = ?').get(c.ws!) as any;
+  let text = typeof c.body.text === 'string' ? c.body.text.slice(0, 50000) : '';
+  let fetched = false, note = '';
+  if (!text && c.body.url) {
+    const url = str(c.body.url, 'url', 500);
+    if (!/^https:\/\//.test(url)) throw new HttpError(400, 'use a full https:// address');
+    try {
+      const fc = c.db.prepare("SELECT secret_enc FROM connections WHERE workspace_id = ? AND provider = 'firecrawl' AND secret_enc IS NOT NULL").get(c.ws!) as any;
+      text = await fetchPage(url, fc ? (await import('./crypto.ts')).open(c.ws!, fc.secret_enc) : undefined);
+      fetched = true;
+    } catch (e: any) { note = `We couldn't read that website (${e.message}). Paste a few lines about your business instead.`; }
+  }
+  if (!text) return { ok: false, note: note || 'Add your website or a short description.' };
+  const brand = brandFromText(w.name, text);
+  saveBrand(c.db, c.ws!, brand, 'Brand Scan');
+  const docId = id('doc');
+  c.db.prepare('INSERT INTO knowledge_docs (id, workspace_id, title, source, chars, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(docId, c.ws!, fetched ? String(c.body.url) : 'About the business', fetched ? 'website' : 'pasted', text.length, now());
+  for (const ch of chunk(docId, text)) c.db.prepare('INSERT INTO chunks (id, workspace_id, doc_id, text) VALUES (?, ?, ?, ?)').run(ch.id, c.ws!, docId, ch.text);
+  // Show the "aha": a sample reply in their voice, from their own facts.
+  const sample = await runAiStep({ id: 'demo', kind: 'ai_step', task: 'draft', output: ['reply', 'confidence'], checks: ['brand'] },
+    { brand, knowledge: chunk(docId, text).slice(0, 3).map((k) => ({ id: k.id, text: k.text })), memory: '', input: String(c.body.sampleQuestion ?? 'Hi, what are your prices and timings?'), keys: keysFor(c.db, c.ws!).keys });
+  return { ok: true, brand, sampleReply: sample.output.reply ?? '' };
+});
+
+// ---------- brand brain ----------
+route('GET', '/api/brand', 'user', (c) => ({
+  brand: getBrand(c.db, c.ws!),
+  version: (c.db.prepare('SELECT version FROM brand WHERE workspace_id = ?').get(c.ws!) as any)?.version ?? 1,
+  candidates: c.db.prepare("SELECT id, kind, value, rule, signals, status FROM brand_candidates WHERE workspace_id = ? ORDER BY status, signals DESC").all(c.ws!),
+  history: c.db.prepare('SELECT version, note, created_at FROM brand_history WHERE workspace_id = ? ORDER BY version DESC LIMIT 30').all(c.ws!),
+}));
+
+route('PUT', '/api/brand', 'user', (c) => {
+  const cur = getBrand(c.db, c.ws!);
+  const b = c.body;
+  const list = (v: unknown, prev: string[]) => (Array.isArray(v) ? v.map(String).map((s) => s.trim()).filter(Boolean).slice(0, 50) : prev);
+  const next = {
+    ...cur,
+    voice: typeof b.voice === 'string' ? b.voice.slice(0, 300) : cur.voice,
+    language: ['english', 'hindi', 'hinglish'].includes(b.language) ? b.language : cur.language,
+    signoff: typeof b.signoff === 'string' ? b.signoff.slice(0, 80) : cur.signoff,
+    banned: list(b.banned, cur.banned), rules: list(b.rules, cur.rules), facts: list(b.facts, cur.facts),
+  };
+  const version = saveBrand(c.db, c.ws!, next, 'Edited by you');
+  audit(c.db, c.ws!, c.user.id, 'brand.edited', { version });
+  return { brand: next, version };
+});
+
+route('POST', '/api/brand/revert/:version', 'user', (c) => {
+  const h = c.db.prepare('SELECT profile FROM brand_history WHERE workspace_id = ? AND version = ?').get(c.ws!, Number(c.params.version)) as any;
+  if (!h) throw new HttpError(404, 'version not found');
+  const version = saveBrand(c.db, c.ws!, JSON.parse(h.profile), `Reverted to version ${c.params.version}`);
+  return { version };
+});
+
+route('DELETE', '/api/brand/candidates/:id', 'user', (c) => {
+  c.db.prepare("UPDATE brand_candidates SET status = 'dismissed' WHERE id = ? AND workspace_id = ?").run(c.params.id, c.ws!);
+  return { ok: true };
+});
+
+// ---------- templates & automations ----------
+route('GET', '/api/templates', 'user', () => ({
+  categories: CATEGORIES,
+  templates: TEMPLATES.map(({ graph, ...t }) => ({ ...t, steps: graph.nodes.length })),
+}));
+
+route('GET', '/api/templates/:id', 'user', (c) => {
+  const t = templateById(c.params.id);
+  if (!t) throw new HttpError(404, 'template not found');
+  return t;
+});
+
+const automationView = (db: DB, a: any) => {
+  const t = templateById(a.template_id)!;
+  const stats = db.prepare("SELECT COUNT(*) AS runs, SUM(status = 'done') AS done, SUM(status = 'failed') AS failed FROM runs WHERE automation_id = ? AND workspace_id = ? AND test = 0").get(a.id, a.workspace_id) as any;
+  const eligibleL2 = a.approvals >= 20 && a.edits / Math.max(1, a.approvals) < 0.1;
+  return { id: a.id, templateId: a.template_id, name: a.name, category: t.category, outcome: t.outcome, status: a.status, autonomy: a.autonomy, approvals: a.approvals, edits: a.edits, rejections: a.rejections, providers: t.providers, runs: stats.runs, done: stats.done ?? 0, failed: stats.failed ?? 0, eligibleL2, webhook: `/hooks/${a.id}`, createdAt: a.created_at };
+};
+
+route('GET', '/api/automations', 'user', (c) => (c.db.prepare('SELECT * FROM automations WHERE workspace_id = ? ORDER BY created_at DESC').all(c.ws!) as any[]).map((a) => automationView(c.db, a)));
+
+route('POST', '/api/automations', 'user', (c) => {
+  const t = templateById(str(c.body.templateId, 'templateId', 80));
+  if (!t) throw new HttpError(404, 'template not found');
+  const w = c.db.prepare('SELECT plan FROM workspaces WHERE id = ?').get(c.ws!) as any;
+  const count = Number((c.db.prepare("SELECT COUNT(*) AS n FROM automations WHERE workspace_id = ? AND status = 'active'").get(c.ws!) as any).n);
+  if (count >= planById(w.plan).automations) throw new HttpError(402, `your ${planById(w.plan).name} plan allows ${planById(w.plan).automations} active automations; upgrade to add more`);
+  const aid = id('aut');
+  c.db.prepare('INSERT INTO automations (id, workspace_id, template_id, name, autonomy, settings, webhook_secret, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)')
+    .run(aid, c.ws!, t.id, t.name, JSON.stringify(c.body.settings ?? {}), token(), now());
+  audit(c.db, c.ws!, c.user.id, 'automation.installed', { template: t.id });
+  return automationView(c.db, c.db.prepare('SELECT * FROM automations WHERE id = ?').get(aid));
+});
+
+route('GET', '/api/automations/:id', 'user', (c) => {
+  const a = c.db.prepare('SELECT * FROM automations WHERE id = ? AND workspace_id = ?').get(c.params.id, c.ws!) as any;
+  if (!a) throw new HttpError(404, 'automation not found');
+  const t = templateById(a.template_id)!;
+  return { ...automationView(c.db, a), webhookSecret: a.webhook_secret, sample: t.sample, graph: t.graph, pattern: t.pattern,
+    recentRuns: c.db.prepare('SELECT id, status, cost_usd, credits, test, created_at FROM runs WHERE automation_id = ? AND workspace_id = ? ORDER BY created_at DESC LIMIT 20').all(a.id, c.ws!) };
+});
+
+route('PATCH', '/api/automations/:id', 'user', (c) => {
+  const a = c.db.prepare('SELECT * FROM automations WHERE id = ? AND workspace_id = ?').get(c.params.id, c.ws!) as any;
+  if (!a) throw new HttpError(404, 'automation not found');
+  if (c.body.status && ['active', 'paused'].includes(c.body.status)) c.db.prepare('UPDATE automations SET status = ? WHERE id = ?').run(c.body.status, a.id);
+  if (c.body.autonomy !== undefined) {
+    const lvl = Number(c.body.autonomy);
+    if (![0, 1, 2, 3].includes(lvl)) throw new HttpError(400, 'autonomy must be 0-3');
+    const view = automationView(c.db, a);
+    if (lvl >= 2 && !view.eligibleL2 && !c.body.override) throw new HttpError(409, `auto-send unlocks after 20 approved runs with under 10% edits (now ${a.approvals} approved). Turn it on anyway with override.`);
+    c.db.prepare('UPDATE automations SET autonomy = ? WHERE id = ?').run(lvl, a.id);
+  }
+  audit(c.db, c.ws!, c.user.id, 'automation.updated', c.body);
+  return automationView(c.db, c.db.prepare('SELECT * FROM automations WHERE id = ?').get(a.id));
+});
+
+route('DELETE', '/api/automations/:id', 'user', (c) => {
+  const r = c.db.prepare("UPDATE automations SET status = 'paused' WHERE id = ? AND workspace_id = ?").run(c.params.id, c.ws!);
+  if (!r.changes) throw new HttpError(404, 'automation not found');
+  return { ok: true };
+});
+
+route('POST', '/api/automations/:id/run', 'user', (c) => {
+  const input = typeof c.body.input === 'object' && c.body.input ? c.body.input : {};
+  const runId = startRun(c.db, c.ws!, c.params.id, input, { test: !!c.body.test });
+  return { runId };
+});
+
+// ---------- runs / activity ----------
+route('GET', '/api/runs', 'user', (c) => (c.db.prepare('SELECT r.id, r.status, r.cost_usd, r.credits, r.test, r.created_at, r.updated_at, a.name AS automation FROM runs r JOIN automations a ON a.id = r.automation_id WHERE r.workspace_id = ? ORDER BY r.created_at DESC LIMIT 100').all(c.ws!)));
+
+route('GET', '/api/runs/:id', 'user', (c) => {
+  const r = c.db.prepare('SELECT r.*, a.name AS automation FROM runs r JOIN automations a ON a.id = r.automation_id WHERE r.id = ? AND r.workspace_id = ?').get(c.params.id, c.ws!) as any;
+  if (!r) throw new HttpError(404, 'run not found');
+  const state = JSON.parse(r.state);
+  return { id: r.id, automation: r.automation, status: r.status, costUsd: r.cost_usd, credits: r.credits, createdAt: r.created_at, steps: state.steps, input: state.input, tainted: state.tainted,
+    outbox: c.db.prepare('SELECT channel, to_addr, body, created_at FROM outbox WHERE run_id = ? AND workspace_id = ?').all(r.id, c.ws!) };
+});
+
+route('POST', '/api/runs/:id/replay', 'user', (c) => {
+  const r = c.db.prepare("SELECT * FROM runs WHERE id = ? AND workspace_id = ? AND status = 'failed'").get(c.params.id, c.ws!) as any;
+  if (!r) throw new HttpError(404, 'only failed runs can be replayed');
+  const state = JSON.parse(r.state);
+  const failed = [...state.steps].reverse().find((s: any) => s.status === 'error');
+  state.cursor = failed?.node ?? state.cursor;
+  c.db.prepare("UPDATE runs SET status = 'queued', state = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(state), now(), r.id);
+  kick(c.db);
+  return { ok: true };
+});
+
+route('GET', '/api/outbox', 'user', (c) => c.db.prepare('SELECT channel, to_addr, body, created_at FROM outbox WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50').all(c.ws!));
+
+// ---------- approvals ----------
+route('GET', '/api/approvals', 'user', (c) => (c.db.prepare(`SELECT id, run_id, automation_id, node_id, draft, reason, risk, context, status, created_at FROM approvals WHERE workspace_id = ? AND status = ? ORDER BY CASE risk WHEN 'high' THEN 0 WHEN 'check' THEN 1 ELSE 2 END, created_at`).all(c.ws!, String(c.query.get('status') ?? 'pending')) as any[]).map((a) => ({ ...a, context: JSON.parse(a.context) })));
+
+route('POST', '/api/approvals/:id/approve', 'user', (c) => decideApproval(c.db, c.ws!, c.params.id, { approve: true, text: typeof c.body.text === 'string' ? c.body.text.slice(0, 20000) : undefined, remember: !!c.body.remember }, c.user.id));
+route('POST', '/api/approvals/:id/reject', 'user', (c) => decideApproval(c.db, c.ws!, c.params.id, { approve: false, reason: typeof c.body.reason === 'string' ? c.body.reason.slice(0, 500) : undefined }, c.user.id));
+route('POST', '/api/approvals/batch-approve', 'user', (c) => {
+  const ids: string[] = Array.isArray(c.body.ids) ? c.body.ids.slice(0, 100) : [];
+  for (const i of ids) decideApproval(c.db, c.ws!, i, { approve: true }, c.user.id);
+  return { approved: ids.length };
+});
+
+// ---------- connections & BYOK ----------
+route('GET', '/api/connections', 'user', (c) => {
+  const rows = new Map((c.db.prepare('SELECT provider, status, demo, label, created_at, last_used_at FROM connections WHERE workspace_id = ?').all(c.ws!) as any[]).map((r) => [r.provider, r]));
+  const used = new Map<string, string[]>();
+  for (const a of c.db.prepare('SELECT template_id, name FROM automations WHERE workspace_id = ?').all(c.ws!) as any[]) for (const p of templateById(a.template_id)?.providers ?? []) used.set(p, [...(used.get(p) ?? []), a.name]);
+  return PROVIDERS.map((p) => ({ ...p, connection: rows.get(p.id) ?? null, usedBy: used.get(p.id) ?? [] }));
+});
+
+route('POST', '/api/connections/:provider', 'user', (c) => {
+  const p = PROVIDERS.find((x) => x.id === c.params.provider);
+  if (!p) throw new HttpError(404, 'unknown app');
+  let secret: string | null = null, demo = 1, label = 'Demo connection';
+  if (p.auth === 'api_key' && c.body.key) {
+    secret = str(c.body.key, 'key', 2000);
+    if (secret.length < 8) throw new HttpError(400, 'that key looks too short; check you copied all of it');
+    demo = 0; label = `Key ending ${secret.slice(-4)}`;
+  }
+  // OAuth apps: in production this redirects to the provider's consent screen through Nango.
+  if (p.auth === 'oauth') label = c.body.account ? String(c.body.account).slice(0, 120) : 'Demo account';
+  c.db.prepare('INSERT INTO connections (id, workspace_id, provider, status, label, secret_enc, demo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(workspace_id, provider) DO UPDATE SET status = excluded.status, label = excluded.label, secret_enc = excluded.secret_enc, demo = excluded.demo')
+    .run(id('con'), c.ws!, p.id, 'connected', label, secret ? seal(c.ws!, secret) : null, demo, now());
+  audit(c.db, c.ws!, c.user.id, 'connection.added', { provider: p.id, demo: !!demo });
+  return { ok: true, demo: !!demo, label };
+});
+
+route('DELETE', '/api/connections/:provider', 'user', (c) => {
+  c.db.prepare('DELETE FROM connections WHERE workspace_id = ? AND provider = ?').run(c.ws!, c.params.provider);
+  audit(c.db, c.ws!, c.user.id, 'connection.removed', { provider: c.params.provider });
+  return { ok: true };
+});
+
+route('GET', '/api/byok', 'user', (c) => c.db.prepare('SELECT provider, last4, created_at FROM byok_keys WHERE workspace_id = ?').all(c.ws!));
+route('POST', '/api/byok', 'user', (c) => {
+  const provider = str(c.body.provider, 'provider', 20);
+  if (!['anthropic', 'openai'].includes(provider)) throw new HttpError(400, 'provider must be anthropic or openai');
+  const key = str(c.body.key, 'key', 500);
+  const looksRight = provider === 'anthropic' ? key.startsWith('sk-ant-') : key.startsWith('sk-');
+  if (!looksRight) throw new HttpError(400, `that doesn't look like a${provider === 'openai' ? 'n OpenAI' : 'n Anthropic'} key`);
+  c.db.prepare('INSERT INTO byok_keys (id, workspace_id, provider, key_enc, last4, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(workspace_id, provider) DO UPDATE SET key_enc = excluded.key_enc, last4 = excluded.last4')
+    .run(id('bk'), c.ws!, provider, seal(c.ws!, key), key.slice(-4), now());
+  audit(c.db, c.ws!, c.user.id, 'byok.saved', { provider });
+  return { ok: true, last4: key.slice(-4) };
+});
+route('DELETE', '/api/byok/:provider', 'user', (c) => { c.db.prepare('DELETE FROM byok_keys WHERE workspace_id = ? AND provider = ?').run(c.ws!, c.params.provider); return { ok: true }; });
+
+// ---------- knowledge & ask ----------
+route('GET', '/api/knowledge', 'user', (c) => c.db.prepare('SELECT d.id, d.title, d.source, d.chars, d.created_at, COUNT(k.id) AS chunks FROM knowledge_docs d LEFT JOIN chunks k ON k.doc_id = d.id WHERE d.workspace_id = ? GROUP BY d.id ORDER BY d.created_at DESC').all(c.ws!));
+route('POST', '/api/knowledge', 'user', (c) => {
+  const title = str(c.body.title, 'title', 200), text = str(c.body.text, 'text', 200000);
+  const docId = id('doc');
+  c.db.prepare('INSERT INTO knowledge_docs (id, workspace_id, title, source, chars, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(docId, c.ws!, title, 'upload', text.length, now());
+  const chunks = chunk(docId, text);
+  for (const ch of chunks) c.db.prepare('INSERT INTO chunks (id, workspace_id, doc_id, text) VALUES (?, ?, ?, ?)').run(ch.id, c.ws!, docId, ch.text);
+  return { id: docId, chunks: chunks.length };
+});
+route('DELETE', '/api/knowledge/:id', 'user', (c) => { c.db.prepare('DELETE FROM knowledge_docs WHERE id = ? AND workspace_id = ?').run(c.params.id, c.ws!); return { ok: true }; });
+route('GET', '/api/knowledge/search', 'user', (c) => search(c.db.prepare('SELECT id, doc_id AS docId, text FROM chunks WHERE workspace_id = ?').all(c.ws!) as any[], String(c.query.get('q') ?? ''), 5));
+
+route('POST', '/api/ask', 'user', async (c) => {
+  const q = str(c.body.question, 'question', 1000);
+  const hits = search(c.db.prepare('SELECT id, doc_id AS docId, text FROM chunks WHERE workspace_id = ?').all(c.ws!) as any[], q, 5);
+  const ins = insights(c.db, c.ws!);
+  const facts = `Runs: ${ins.runs}, completed ${ins.completed}, waiting approvals ${ins.pending}, messages sent ${ins.messagesSent}, hours saved ${ins.hoursSaved}.`;
+  const r = await runAiStep({ id: 'ask', kind: 'ai_step', task: 'summarise', output: ['summary'], instruction: 'Answer the owner\'s question from the knowledge and the numbers only.' },
+    { brand: getBrand(c.db, c.ws!), knowledge: [{ id: 'stats', text: facts }, ...hits.map((h) => ({ id: h.id, text: h.text }))], memory: '', input: q, keys: keysFor(c.db, c.ws!).keys });
+  const fromKnowledge = hits[0]?.text;
+  return { answer: r.model.startsWith('demo') || !r.output.summary ? (fromKnowledge ? `From your documents: ${fromKnowledge.slice(0, 400)}` : `Here is where things stand: ${facts}`) : r.output.summary, sources: ['stats', ...hits.map((h) => h.id)] };
+});
+
+// ---------- insights, billing, api keys, audit ----------
+route('GET', '/api/insights', 'user', (c) => insights(c.db, c.ws!));
+route('GET', '/api/billing', 'user', (c) => {
+  const w = c.db.prepare('SELECT plan FROM workspaces WHERE id = ?').get(c.ws!) as any;
+  return { plan: planById(w.plan), plans: PLANS.filter((p) => p.id !== 'trial'), credits: balance(c.db, c.ws!), runsThisMonth: runsThisMonth(c.db, c.ws!), byok: keysFor(c.db, c.ws!).byok,
+    ledger: c.db.prepare('SELECT delta, reason, created_at FROM ledger WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50').all(c.ws!) };
+});
+route('POST', '/api/billing/plan', 'user', (c) => {
+  // Production: Razorpay/Stripe checkout first, webhook confirms, then this runs.
+  const plan = planById(str(c.body.plan, 'plan', 20));
+  if (plan.id === 'trial') throw new HttpError(400, 'pick a paid plan');
+  c.db.prepare('UPDATE workspaces SET plan = ? WHERE id = ?').run(plan.id, c.ws!);
+  ledgerAdd(c.db, c.ws!, plan.credits, `${plan.name} plan credits`);
+  audit(c.db, c.ws!, c.user.id, 'billing.plan_changed', { plan: plan.id });
+  return { plan };
+});
+route('POST', '/api/billing/topup', 'user', (c) => {
+  const packs = Math.max(1, Math.min(20, Number(c.body.packs ?? 1)));
+  ledgerAdd(c.db, c.ws!, packs * 1000, `Top-up: ${packs} × 1,000 credits (Rs ${packs * 500})`);
+  return { credits: balance(c.db, c.ws!) };
+});
+
+route('GET', '/api/apikeys', 'user', (c) => c.db.prepare('SELECT id, prefix, label, created_at FROM api_keys WHERE workspace_id = ?').all(c.ws!));
+route('POST', '/api/apikeys', 'user', (c) => {
+  const key = `kar_${token()}`;
+  c.db.prepare('INSERT INTO api_keys (id, workspace_id, key_hash, prefix, label, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id('key'), c.ws!, sha256(key), key.slice(0, 12), String(c.body.label ?? 'API key').slice(0, 80), now());
+  audit(c.db, c.ws!, c.user.id, 'apikey.created', {});
+  return { key, mcpUrl: `/mcp/${c.ws}`, agentCard: `/a2a/${c.ws}/agent-card.json` };
+});
+route('DELETE', '/api/apikeys/:id', 'user', (c) => { c.db.prepare('DELETE FROM api_keys WHERE id = ? AND workspace_id = ?').run(c.params.id, c.ws!); return { ok: true }; });
+route('GET', '/api/audit', 'user', (c) => c.db.prepare('SELECT actor, action, detail, created_at FROM audit WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100').all(c.ws!));
+
+// ---------- admin console ----------
+route('GET', '/api/admin/overview', 'admin', (c) => {
+  const tenants = (c.db.prepare('SELECT * FROM workspaces ORDER BY created_at DESC').all() as any[]).map((w) => {
+    const s = c.db.prepare('SELECT COUNT(*) AS runs, COALESCE(SUM(cost_usd),0) AS cost, COALESCE(SUM(credits),0) AS credits FROM runs WHERE workspace_id = ?').get(w.id) as any;
+    const plan = planById(w.plan);
+    const revenueUsd = plan.priceUsd;
+    return { id: w.id, name: w.name, industry: w.industry, plan: plan.name, paused: !!w.paused, runs: s.runs, aiCostUsd: Math.round(s.cost * 10000) / 10000, creditsUsed: s.credits, revenueUsd, marginPct: revenueUsd ? Math.round((1 - s.cost / revenueUsd) * 100) : null, createdAt: w.created_at };
+  });
+  const tpl = (c.db.prepare("SELECT a.template_id, COUNT(r.id) AS runs, SUM(r.status = 'failed') AS failed FROM automations a LEFT JOIN runs r ON r.automation_id = a.id GROUP BY a.template_id").all() as any[]);
+  return { tenants, templates: tpl, plans: PLANS, routing: DEFAULT_ROUTING, models: MODELS };
+});
+route('POST', '/api/admin/tenants/:id', 'admin', (c) => {
+  if (c.body.plan) c.db.prepare('UPDATE workspaces SET plan = ? WHERE id = ?').run(planById(String(c.body.plan)).id, c.params.id);
+  if (c.body.paused !== undefined) c.db.prepare('UPDATE workspaces SET paused = ? WHERE id = ?').run(c.body.paused ? 1 : 0, c.params.id);
+  audit(c.db, c.params.id, c.user.id, 'admin.tenant_updated', c.body);
+  return { ok: true };
+});
+
+// ---------- inbound webhooks (public, secret-checked) ----------
+route('POST', '/hooks/:automationId', 'none', (c) => {
+  const a = c.db.prepare('SELECT workspace_id, webhook_secret FROM automations WHERE id = ?').get(c.params.automationId) as any;
+  const given = Buffer.from(String(c.req.headers['x-karya-secret'] ?? ''));
+  const want = Buffer.from(a?.webhook_secret ?? 'x');
+  if (!a || given.length !== want.length || !timingSafeEqual(given, want)) throw new HttpError(401, 'bad webhook secret');
+  if (!allow(`hook:${a.workspace_id}`, 300)) throw new HttpError(429, 'slow down');
+  return { runId: startRun(c.db, a.workspace_id, c.params.automationId, c.body ?? {}) };
+});
+
+// ---------- A2A agent card (public) ----------
+route('GET', '/a2a/:ws/agent-card.json', 'none', (c) => {
+  const w = c.db.prepare('SELECT id, name FROM workspaces WHERE id = ?').get(c.params.ws) as any;
+  if (!w) throw new HttpError(404, 'not found');
+  const skills = (c.db.prepare("SELECT template_id, name FROM automations WHERE workspace_id = ? AND status = 'active'").all(w.id) as any[]).map((a) => ({ id: a.template_id, name: a.name, description: templateById(a.template_id)?.outcome }));
+  return { name: `${w.name} on Karya`, description: `Automations run by ${w.name}. Tasks are checked by the same policy engine as every other request.`, url: `/a2a/${w.id}`, version: '1.0', capabilities: { streaming: false }, authentication: { schemes: ['bearer'] }, skills };
+});
+
+// ---------- server ----------
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin',
+  'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+};
+
+async function readBody(req: IncomingMessage): Promise<any> {
+  let size = 0; const parts: Buffer[] = [];
+  for await (const ch of req) { size += ch.length; if (size > MAX_BODY) throw new HttpError(413, 'request too large'); parts.push(ch as Buffer); }
+  if (!size) return {};
+  try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { throw new HttpError(400, 'body must be JSON'); }
+}
+
+function serveStatic(path: string, res: ServerResponse): boolean {
+  if (!existsSync(WEB_DIST)) return false;
+  const safe = normalize(path).replace(/^(\.\.[/\\])+/, '');
+  let file = join(WEB_DIST, safe);
+  if (!file.startsWith(WEB_DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(WEB_DIST, 'index.html');
+  const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+  res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': types[extname(file)] ?? 'application/octet-stream', 'cache-control': file.endsWith('index.html') ? 'no-cache' : 'public, max-age=31536000, immutable' });
+  res.end(readFileSync(file));
+  return true;
+}
+
+export function makeServer(db: DB) {
+  return createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://local');
+    const send = (status: number, data: unknown) => { res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': 'application/json' }); res.end(JSON.stringify(data)); };
+    try {
+      if (url.pathname.startsWith('/mcp/')) return await handleMcp(db, req, res, url.pathname.split('/')[2], await readBody(req));
+      const m = match(req.method ?? 'GET', url.pathname);
+      if (!m) {
+        if (req.method === 'GET' && !url.pathname.startsWith('/api/') && serveStatic(url.pathname, res)) return;
+        return send(404, { error: 'not found' });
+      }
+      const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '');
+      if (url.pathname.startsWith('/api/auth/') && !allow(`auth:${ip}`, 20)) throw new HttpError(429, 'too many attempts, wait a minute');
+      if (req.method !== 'GET' && url.pathname.startsWith('/api/') && Number(req.headers['content-length'] ?? 0) > 0 && !String(req.headers['content-type']).startsWith('application/json')) throw new HttpError(415, 'send JSON');
+      const c: Ctx = { req, res, db, body: req.method === 'GET' ? {} : await readBody(req), params: m.params, query: url.searchParams };
+      if (m.r.auth !== 'none') {
+        const s = sessionUser(db, req);
+        if (!s) throw new HttpError(401, 'please sign in');
+        if (m.r.auth === 'admin' && !s.user.is_admin) throw new HttpError(403, 'admins only');
+        c.user = s.user; c.ws = s.ws;
+        if (!allow(`ws:${s.ws}`, 600)) throw new HttpError(429, 'too many requests');
+      }
+      send(200, await m.r.h(c));
+    } catch (e: any) {
+      const status = e.status ?? 500;
+      if (status === 500) console.error(e);
+      send(status, { error: status === 500 ? 'something went wrong on our side' : e.message });
+    }
+  });
+}
+
+if (import.meta.main) {
+  const db = openDb();
+  startWorker(db);
+  const port = Number(process.env.PORT ?? 8787);
+  makeServer(db).listen(port, () => console.log(`Karya running on http://localhost:${port}`));
+}
