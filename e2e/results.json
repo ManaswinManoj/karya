@@ -1,7 +1,8 @@
 {
   "steps": [
-    "Homepage live demo: Tamil voice note flips to English and fills the CRM record as you scroll",
-    "Switching the sample loads the Hindi clinic voice note",
+    "Homepage hero: headline, Start free, and a finished sample approval card on first paint",
+    "Demo plays once in view: Tamil note \u2192 English \u2192 CRM fields \u2192 checks \u2192 waiting for approval",
+    "Language tabs load the Hindi clinic voice note",
     "Public pages (automations hub, voice-notes pillar, pricing, industry) pass axe",
     "Unknown URLs get a real 404 page",
     "Homepage email carries into the signup form",
@@ -23,8 +24,10 @@
     "Tamil voice note \u2192 approval with audio, Tamil + English, CRM fields; owner corrects budget and saves",
     "CRM record saved with the corrected budget and the new custom field",
     "Hindi toggle translates navigation",
+    "Signed in: the website shows 'Open Karya', and the app links back to the website",
     "Mobile: bottom tab bar, cards stack, horizontal overflow = False",
-    "Sign out; protected pages redirect to sign in",
+    "Sign-out lands on the website with a 'signed out' notice",
+    "Deep link survives sign-in: /app/approvals \u2192 sign in \u2192 back to /app/approvals",
     "New owner picks 'voice notes \u2192 CRM' + Real estate in onboarding; first Tamil note becomes a lead to approve",
     "Owner upgrades, creates an invite link; teammate joins on mobile and sees the same approvals"
   ],
@@ -45,7 +48,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_8-h28xsCt5Kb"
+          "#h-ap_X-DHg_c7zUSr"
         ]
       }
     ],
@@ -110,7 +113,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_t9wIobliEz3q"
+          "#h-ap_zO3ITG519zWE"
         ]
       }
     ],
@@ -123,7 +126,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_t9wIobliEz3q"
+          "#h-ap_zO3ITG519zWE"
         ]
       }
     ],

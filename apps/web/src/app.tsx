@@ -1,13 +1,14 @@
 // Signed-in app: shell, onboarding, home, approvals.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { RecordApproval } from './voice.tsx';
+import { useSite } from './public.tsx';
 import { api, Link, useApi, useRoute, useT, useLang, useToast, Icon, Empty, Loading, ErrorBox, ago } from './lib.tsx';
 
 export type Me = { user: any; workspace: any; credits: number; runsThisMonth: number; limits: any; onboarded: boolean; byok: boolean };
 
 // ---------- shell ----------
 export function Shell({ me, children, pending, onSignOut }: { me: Me; children: ReactNode; pending: number; onSignOut: () => void }) {
-  const t = useT(); const { lang, setLang } = useLang();
+  const t = useT(); const { lang, setLang } = useLang(); const site = useSite();
   const nav = [
     ['/app', 'home', 'Home'], ['/app/approvals', 'check', 'Approvals'], ['/app/automations', 'bolt', 'Automations'], ['/app/activity', 'list', 'Activity'],
   ];
@@ -21,6 +22,7 @@ export function Shell({ me, children, pending, onSignOut }: { me: Me; children: 
       <nav aria-label="Main">{nav.map(item)}<div className="group">Set up</div>{setup.map(item)}<div className="group">Account</div>{account.map(item)}</nav>
       <div style={{ marginTop: 'auto', padding: '16px 12px 0' }} className="stack">
         <div className="sunk" style={{ fontSize: '.88rem' }}><b>{me.workspace.name}</b><br /><span className="muted">{me.workspace.planName} · {me.byok ? 'your own AI key' : `${me.credits.toLocaleString('en-IN')} credits`}</span></div>
+        <div className="side-links"><a href={`${site}/faq`} target="_blank" rel="noopener">{t('Help and FAQ')}</a><a href={`${site}/`} target="_blank" rel="noopener">{t('Karya website')} ↗</a></div>
       </div>
     </aside>
     <div>
@@ -44,9 +46,10 @@ export function Shell({ me, children, pending, onSignOut }: { me: Me; children: 
 }
 
 export function More({ me }: { me: Me }) {
-  const t = useT();
+  const t = useT(); const site = useSite();
   const items = [['/app/connections', 'plug', 'Connections', 'Gmail, WhatsApp, CRM, payments'], ['/app/brand', 'brain', 'Brand Brain', 'Voice, rules and facts'], ['/app/knowledge', 'book', 'Knowledge', 'Documents Karya can use'], ['/app/insights', 'chart', 'Insights', 'Time and money saved'], ['/app/billing', 'card', 'Billing', 'Plan and credits'], ['/app/settings', 'gear', 'Settings', 'Limits, API keys, MCP'], ...(me.user.is_admin ? [['/app/admin', 'shield', 'Admin', 'Platform console']] : [])];
-  return <><h1>{t('More')}</h1><div className="stack">{items.map(([to, ic, label, sub]) => <Link key={to} to={to} className="card row" style={{ textDecoration: 'none', color: 'inherit', flexWrap: 'nowrap' }}><Icon n={ic} /><div style={{ flex: 1 }}><b>{t(label)}</b><div className="muted" style={{ fontSize: '.9rem' }}>{sub}</div></div><Icon n="arrow" size={18} /></Link>)}</div></>;
+  return <><h1>{t('More')}</h1><div className="stack">{items.map(([to, ic, label, sub]) => <Link key={to} to={to} className="card row" style={{ textDecoration: 'none', color: 'inherit', flexWrap: 'nowrap' }}><Icon n={ic} /><div style={{ flex: 1 }}><b>{t(label)}</b><div className="muted" style={{ fontSize: '.9rem' }}>{sub}</div></div><Icon n="arrow" size={18} /></Link>)}
+    <div className="card row" style={{ gap: 20 }}><a href={`${site}/faq`}>{t('Help and FAQ')}</a><a href={`${site}/pricing`}>{t('Pricing')}</a><a href={`${site}/`}>{t('Karya website')} ↗</a></div></div></>;
 }
 
 // ---------- onboarding ----------
@@ -66,8 +69,8 @@ const INDUSTRIES = [
   { preset: 'support_ticket', label: 'Customer support', sample: 'hi', note: 'Hindi voice note' },
 ];
 
-export function Onboarding({ me, done }: { me: Me; done: () => void }) {
-  const toast = useToast(); const { go } = useRoute();
+export function Onboarding({ me, done, onSignOut }: { me: Me; done: () => void; onSignOut: () => void }) {
+  const toast = useToast(); const { go } = useRoute(); const site = useSite();
   const [step, setStep] = useState(0);
   const [text, setText] = useState(''); const [url, setUrl] = useState('');
   const [scan, setScan] = useState<any>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
@@ -119,9 +122,31 @@ export function Onboarding({ me, done }: { me: Me; done: () => void }) {
     } catch (e: any) { setErr(e.message); setBusy(false); }
   };
 
-  return <main className="wizard" id="main">
-    <div className="logo"><span className="logo-mark" aria-hidden>क</span>Karya</div>
-    <div className="progress" role="progressbar" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step + 1} aria-label={`Setup step ${step + 1} of 3`}>{[0, 1, 2].map((i) => <span key={i} className={i <= step ? 'on' : ''} />)}</div>
+  // Skip: switch on Voice Note to CRM with a ready field map and drop a sample voice note in Approvals,
+  // so the first screen in the product is never a dead end. Everything can be changed later.
+  const skip = async () => {
+    setBusy(true); setErr('');
+    try {
+      const a = await api('/api/automations', { body: { templateId: 'voice-to-crm' } });
+      const d = await api(`/api/automations/${a.id}`);
+      const map = d.presets.find((p: any) => p.id === INDUSTRIES[0].preset)?.map;
+      if (map) await api(`/api/automations/${a.id}`, { method: 'PATCH', body: { fieldMap: map } });
+      const res = await fetch(`/api/automations/${a.id}/audio?demo=${INDUSTRIES[0].sample}&from=${encodeURIComponent('Sample customer')}`, { method: 'POST', headers: { 'content-type': 'audio/ogg' }, body: new Blob(['sample']), credentials: 'same-origin' });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not load the sample');
+      done(); toast({ text: 'A sample voice note is waiting for you. Finish setup any time from Brand Brain and Connections.' }); go('/app/approvals');
+    } catch (e: any) { setErr(e.message); setBusy(false); }
+  };
+  const LABELS = ['About your business', 'First automations', 'Connect apps'];
+  return <div className="wizard-page">
+    <header className="auth-head">
+      <span className="logo"><span className="logo-mark" aria-hidden>क</span>Karya</span>
+      <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+        <a className="btn sm ghost" href={`${site}/faq`} target="_blank" rel="noopener">Help</a>
+        <button className="sm ghost" onClick={onSignOut}>Sign out</button>
+      </div>
+    </header>
+  <main className="wizard" id="main" tabIndex={-1}>
+    <ol className="wsteps" aria-label={`Setup, step ${step + 1} of 3`}>{LABELS.map((l, i) => <li key={l} className={i < step ? 'done' : i === step ? 'on' : ''} aria-current={i === step ? 'step' : undefined}><span>{i + 1}</span>{l}</li>)}</ol>
     {err && <div className="err" role="alert">{err}</div>}
 
     {step === 0 && <section className="stack" aria-labelledby="s1">
@@ -170,7 +195,8 @@ export function Onboarding({ me, done }: { me: Me; done: () => void }) {
       </div>)}</div>}
       <div className="row"><button className="primary" onClick={finish} disabled={busy}>{busy && <span className="spinner" aria-hidden />}{installed[0]?.templateId === 'voice-to-crm' ? `Try a sample ${industry.note}` : 'Try it with a sample message'}</button></div>
     </section>}
-  </main>;
+    {step < 2 && <p className="skip-line"><button className="link" onClick={skip} disabled={busy}>Skip for now and see a sample voice note</button></p>}
+  </main></div>;
 }
 
 // ---------- home ----------
@@ -179,6 +205,9 @@ export function Home({ me }: { me: Me }) {
   const { data: ins } = useApi('/api/insights');
   const { data: aps } = useApi<any[]>('/api/approvals');
   const { data: autos } = useApi<any[]>('/api/automations');
+  const { go } = useRoute();
+  // An automation picked on the website ("Start free with …") opens once setup is done.
+  useEffect(() => { try { const a = sessionStorage.getItem('karya_next_automation'); if (a) { sessionStorage.removeItem('karya_next_automation'); go(`/app/automations/${a}`); } } catch {} }, []);
   const h = new Date().getHours();
   const greet = t(h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening');
   return <>

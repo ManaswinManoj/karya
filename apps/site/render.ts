@@ -1,13 +1,13 @@
 // HTML rendering for the public site: one layout, SEO head, structured data. Pure functions, no framework.
 import { SITE, CATEGORY_SLUG, INDUSTRIES } from './content.ts';
-import { CATEGORIES } from '../../packages/core/src/index.ts';
+import { CATEGORIES, PLANS } from '../../packages/core/src/index.ts';
 
 export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 export const abs = (path: string) => `${SITE.origin}${path === '/' ? '/' : path}`;
 /** JSON-LD as a data block. `<` is escaped so text can never close the script element. */
 export const jsonLd = (o: unknown) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, '\\u003c')}</script>`;
 
-export interface Asset { css: string; homeJs: string; engineJs: string; engineCss: string }
+export interface Asset { css: string; homeJs: string; siteJs: string }
 export interface Page {
   path: string; title: string; description: string; body: string;
   ld?: unknown[]; crumbs?: { name: string; path: string }[];
@@ -16,7 +16,7 @@ export interface Page {
   text?: string;
 }
 
-const NAV: [string, string][] = [['/', 'Live demo'], ['/automations', 'Automations'], ['/industries', 'Industries'], ['/voice-notes-to-crm', 'Voice notes'], ['/pricing', 'Pricing'], ['/faq', 'Questions']];
+const NAV: [string, string][] = [['/voice-notes-to-crm', 'Voice notes'], ['/automations', 'Automations'], ['/industries', 'Industries'], ['/pricing', 'Pricing'], ['/faq', 'FAQ']];
 
 export const organizationLd = () => ({
   '@context': 'https://schema.org', '@type': 'Organization', '@id': `${SITE.origin}/#org`, name: SITE.name, url: abs('/'),
@@ -36,30 +36,46 @@ export function faqHtml(faq: { q: string; a: string }[], heading = 'Questions pe
   return `<section class="faq" aria-labelledby="${id}"><h2 id="${id}">${esc(heading)}</h2>${faq.map((f) => `<details><summary><h3>${esc(f.q)}</h3></summary><p>${esc(f.a)}</p></details>`).join('')}</section>`;
 }
 
+// Website header: the marketing site's own bar (underline for the current page, not app-style tabs).
+// "Sign in" and "Start free" go to the app (__APP__ is replaced when served: KARYA_APP_URL, or this server).
+// site.js swaps them for "Open Karya" when the karya_signed_in flag cookie is present.
 function chrome(p: Page) {
-  const tab = ([href, label]: [string, string]) => {
-    const on = href === '/' ? p.path === '/' : p.path === href || p.path.startsWith(href + '/');
-    return `<a href="${href}"${on ? ' aria-current="page"' : ''}>${label}</a>`;
+  const link = ([href, label]: [string, string]) => {
+    const on = p.path === href || p.path.startsWith(href + '/');
+    return `<li><a href="${href}"${on ? ' aria-current="page"' : ''}>${label}</a></li>`;
   };
-  return `<header class="chrome">
-  <a class="mark" href="/" aria-label="Karya home"><span class="glyph" aria-hidden="true">क</span>Karya</a>
-  <nav class="tabs" aria-label="Main">${NAV.map(tab).join('')}</nav>
-  <a class="account" href="/login">Sign in</a>
-</header>`;
+  const nav = NAV.map(link).join('');
+  return `<header class="site-head">
+  <div class="site-head-in">
+  <a class="mark" href="/"><span class="glyph" aria-hidden="true">क</span>Karya</a>
+  <nav class="site-nav" aria-label="Main"><ul>${nav}</ul></nav>
+  <div class="head-cta" data-guest><a class="signin" href="__APP__/login">Sign in</a><a class="btn primary" href="__APP__/signup">Start free</a></div>
+  <div class="head-cta" data-member hidden><a class="btn primary" href="__APP__/app">Open Karya</a></div>
+  <details class="menu"><summary aria-label="Menu"><span class="burger" aria-hidden="true"></span>Menu</summary>
+    <div class="menu-sheet"><ul>${nav}</ul><p class="menu-cta" data-guest><a class="btn primary" href="__APP__/signup">Start free, no card</a><a class="btn" href="__APP__/login">Sign in</a></p><p class="menu-cta" data-member hidden><a class="btn primary" href="__APP__/app">Open Karya</a></p></div>
+  </details>
+  </div>
+</header>
+<p class="notice" data-signed-out hidden role="status">You are signed out. <a href="__APP__/login">Sign in again</a></p>`;
 }
 
-function footer() {
+function footer(p: Page) {
   const cats = CATEGORIES.map((c) => `<li><a href="/automations#${CATEGORY_SLUG[c]}">${esc(c)}</a></li>`).join('');
   const inds = INDUSTRIES.map((i) => `<li><a href="/industries/${i.slug}">${esc(i.name)}</a></li>`).join('');
-  return `<footer class="foot">
+  const contact = [SITE.contactEmail && `<li><a href="mailto:${esc(SITE.contactEmail)}">${esc(SITE.contactEmail)}</a></li>`, SITE.whatsapp && `<li><a href="https://wa.me/${esc(SITE.whatsapp)}" rel="noopener">WhatsApp us</a></li>`].filter(Boolean).join('');
+  const pre = `<section class="pre-foot" aria-labelledby="pf-h"><div class="pre-foot-in"><h2 id="pf-h">Try it on your own voice notes</h2><p>${PLANS[0].credits} free credits. No card. Nothing goes to a customer until you approve.</p><p class="hero-cta" data-guest><a class="btn primary big" href="__APP__/signup">Start free</a><a class="btn big" href="__APP__/login">Sign in</a></p><p class="hero-cta" data-member hidden><a class="btn primary big" href="__APP__/app">Open Karya</a></p></div></section>`;
+  return `${p.kind === 'doc' ? pre : ''}
+<footer class="foot">
   <div class="foot-cols">
-    <div><h2>Automations</h2><ul>${cats}</ul></div>
+    <div class="foot-brand"><a class="mark" href="/"><span class="glyph" aria-hidden="true">क</span>Karya</a><p>AI automations for Indian businesses. Made in India.</p></div>
+    <div><h2>Product</h2><ul><li><a href="/voice-notes-to-crm">Voice notes to CRM</a></li><li><a href="/automations">All automations</a></li><li><a href="/integrations">Integrations</a></li><li><a href="/pricing">Pricing</a></li></ul></div>
     <div><h2>Industries</h2><ul>${inds}</ul></div>
-    <div><h2>Product</h2><ul><li><a href="/voice-notes-to-crm">Voice notes to CRM</a></li><li><a href="/integrations">Integrations</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/security">Security and data</a></li><li><a href="/faq">Questions</a></li></ul></div>
-    <div><h2>Account</h2><ul><li><a href="/signup">Start free</a></li><li><a href="/login">Sign in</a></li></ul></div>
+    <div><h2>Automations</h2><ul>${cats}</ul></div>
+    <div><h2>Company</h2><ul><li><a href="/security">Security and data</a></li><li><a href="/faq">FAQ</a></li>${contact}<li><a href="__APP__/login">Sign in</a></li></ul></div>
   </div>
-  <p class="foot-note">Karya · AI automations for Indian businesses · <a href="/llms.txt">llms.txt</a></p>
-</footer>`;
+  <p class="foot-note">© Karya · <a href="/sitemap.xml">Sitemap</a> · <a href="/llms.txt">llms.txt</a></p>
+</footer>
+<aside class="sticky-cta" data-guest hidden aria-label="Get started"><a class="btn primary" href="__APP__/signup">Start free</a>${SITE.whatsapp ? `<a class="btn" href="https://wa.me/${esc(SITE.whatsapp)}" rel="noopener">WhatsApp</a>` : `<a class="btn" href="__APP__/login">Sign in</a>`}</aside>`;
 }
 
 export function layout(p: Page, a: Asset) {
@@ -86,12 +102,12 @@ ${p.kind === 'error' ? '' : `<link rel="canonical" href="${abs(p.path)}">`}
 <meta property="og:image" content="${abs('/s/og.png')}">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A Tamil voice note turned into a Zoho CRM lead in Karya">
+<meta name="twitter:title" content="${esc(p.title)}"><meta name="twitter:description" content="${esc(p.description)}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#123a26">
 <link rel="icon" href="/s/favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="text/plain" title="LLM summary" href="/llms.txt">
 <link rel="preload" href="/s/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
-${home ? `<link rel="stylesheet" href="/s/${a.engineCss}">` : ''}
 <link rel="stylesheet" href="/s/${a.css}">
 ${ld.map(jsonLd).join('\n')}
 </head>
@@ -102,8 +118,8 @@ ${chrome(p)}
 ${crumbs}
 ${p.body}
 </main>
-${footer()}
-${home ? `<script src="/s/${a.engineJs}" defer></script><script src="/s/${a.homeJs}" defer></script>` : ''}
+${footer(p)}
+<script src="/s/${a.siteJs}" defer></script>${home ? `<script src="/s/${a.homeJs}" defer></script>` : ''}
 </body>
 </html>
 `;

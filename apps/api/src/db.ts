@@ -33,6 +33,7 @@ export function openDb(file = process.env.KARYA_DB ?? 'karya.db'): DB {
   CREATE INDEX IF NOT EXISTS audio_ws ON audio_files (workspace_id, created_at);
   CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, provider TEXT NOT NULL, created_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS invites (id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, workspace_id TEXT NOT NULL, email TEXT, role TEXT NOT NULL DEFAULT 'member', created_by TEXT NOT NULL, created_at INTEGER NOT NULL, accepted_at INTEGER);
+  CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER);
   CREATE TABLE IF NOT EXISTS idempotency (workspace_id TEXT NOT NULL, key TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (workspace_id, key));
   `);
   // Columns added after the first release (safe to run on every start).

@@ -27,7 +27,7 @@ export const HUBSPOT_SCOPES = 'oauth crm.objects.contacts.read crm.objects.conta
 /** OAuth app settings from the environment; null means "not set up on this server" (Karya falls back to demo). */
 export function oauthApp(p: CrmProvider, env: Record<string, string | undefined> = process.env): OAuthApp | null {
   const pre = p === 'zoho_crm' ? 'ZOHO' : 'HUBSPOT';
-  const id = env[`${pre}_CLIENT_ID`], secret = env[`${pre}_CLIENT_SECRET`], base = env.KARYA_PUBLIC_URL;
+  const id = env[`${pre}_CLIENT_ID`], secret = env[`${pre}_CLIENT_SECRET`], base = env.KARYA_APP_URL || env.KARYA_PUBLIC_URL; // the app's host, where the session cookie lives
   return id && secret && base ? { clientId: id, clientSecret: secret, redirectUri: `${base.replace(/\/$/, '')}/api/oauth/${p}/callback` } : null;
 }
 

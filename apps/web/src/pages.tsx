@@ -1,5 +1,5 @@
 // Automations, connections, brand, knowledge, activity, insights, billing, settings, admin.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, Link, useApi, useRoute, useT, useToast, Icon, Empty, Loading, ErrorBox, Status, ago, inr } from './lib.tsx';
 import { LEVELS, type Me } from './app.tsx';
 import { VoiceSender, FieldMapEditor } from './voice.tsx';
@@ -253,6 +253,20 @@ export function RunDetail({ id }: { id: string }) {
   </>;
 }
 
+function ResetLink() {
+  const [email, setEmail] = useState(''); const [link, setLink] = useState(''); const [err, setErr] = useState('');
+  const make = async (e: FormEvent) => {
+    e.preventDefault(); setErr(''); setLink('');
+    try { const r = await api('/api/admin/password-reset', { body: { email } }); setLink(r.link); } catch (e: any) { setErr(e.message); }
+  };
+  return <section className="card" style={{ marginTop: 16 }} aria-labelledby="pr"><h2 id="pr">Password reset link</h2>
+    <p className="muted">Only after you have confirmed the request came from the account's own email. The link works once, for 24 hours.</p>
+    <form onSubmit={make} className="row" noValidate><label className="sr-only" htmlFor="pr-email">Account email</label><input id="pr-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="owner@business.in" style={{ flex: 1, minWidth: 220 }} /><button className="primary">Make link</button></form>
+    {err && <div className="err" role="alert" style={{ marginTop: 12 }}>{err}</div>}
+    {link && <p style={{ marginTop: 12 }}><code style={{ wordBreak: 'break-all' }}>{link}</code></p>}
+  </section>;
+}
+
 // ---------- insights ----------
 export function Insights() {
   const t = useT();
@@ -391,5 +405,6 @@ export function Admin() {
       <section className="card" aria-labelledby="pl"><h2 id="pl">Plans and limits</h2><div className="table-wrap"><table><thead><tr><th>Plan</th><th>₹/mo</th><th>Autos</th><th>Runs</th><th>Credits</th></tr></thead><tbody>{data.plans.map((p: any) => <tr key={p.id}><td>{p.name}</td><td>{p.priceInr.toLocaleString('en-IN')}</td><td>{p.automations}</td><td>{p.runs.toLocaleString('en-IN')}</td><td>{p.credits.toLocaleString('en-IN')}</td></tr>)}</tbody></table></div><p className="muted" style={{ fontSize: '.86rem', marginTop: 8 }}>Edit in <code>packages/core/src/ledger.ts</code>; a database-backed editor is the next step.</p></section>
       <section className="card" aria-labelledby="rt"><h2 id="rt">Model routing</h2><div className="table-wrap"><table><thead><tr><th>Task</th><th>Models (in order)</th></tr></thead><tbody>{Object.entries(data.routing).map(([k, v]: any) => <tr key={k}><td>{k}</td><td className="mono">{v.join(' → ')}</td></tr>)}</tbody></table></div></section>
     </div>
+    <ResetLink />
   </>;
 }

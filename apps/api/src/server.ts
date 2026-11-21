@@ -74,8 +74,11 @@ function newSession(c: Ctx, userId: string, ws: string) {
   const t = token();
   c.db.prepare('INSERT INTO sessions (token_hash, user_id, workspace_id, expires_at) VALUES (?, ?, ?, ?)').run(sha256(t), userId, ws, Date.now() + SESSION_DAYS * 86400000);
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  c.res.setHeader('set-cookie', `karya_session=${t}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}`);
+  // karya_signed_in is a harmless flag (no secret) so the static website can show "Open app" instead of "Sign in".
+  // KARYA_COOKIE_DOMAIN (e.g. .karya.in) shares it between the website and an app.* subdomain.
+  c.res.setHeader('set-cookie', [`karya_session=${t}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}`, `karya_signed_in=1; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}${cookieDomain()}`]);
 }
+const cookieDomain = () => { const d = process.env.KARYA_COOKIE_DOMAIN ?? ''; return /^\.?[a-z0-9.-]+$/i.test(d) ? `; Domain=${d}` : ''; };
 
 export function apiKeyWorkspace(db: DB, req: IncomingMessage): string | null {
   const h = req.headers.authorization ?? '';
@@ -100,6 +103,12 @@ route('GET', '/api/public/catalog', 'none', () => ({
 // ---------- auth & onboarding ----------
 const INVITE_DAYS = 7;
 const openInvite = (db: DB, tok: string) => db.prepare('SELECT i.*, w.name AS workspace_name FROM invites i JOIN workspaces w ON w.id = i.workspace_id WHERE i.token_hash = ? AND i.accepted_at IS NULL AND i.created_at > ?').get(sha256(tok), Date.now() - INVITE_DAYS * 86400000) as any;
+
+// Lets the app link back to the website (and its help/contact details) when they run on different hostnames.
+route('GET', '/api/public/config', 'none', () => ({
+  site: appBase() ? (process.env.KARYA_PUBLIC_URL ?? '').replace(/\/$/, '') : '',
+  contactEmail: process.env.SITE_CONTACT_EMAIL ?? '',
+}));
 
 route('GET', '/api/public/invite/:token', 'none', (c) => {
   const inv = openInvite(c.db, c.params.token);
@@ -129,7 +138,7 @@ route('POST', '/api/auth/signup', 'none', (c) => {
   const uid = id('usr'), ws = id('ws');
   const isFirst = !c.db.prepare('SELECT 1 FROM users LIMIT 1').get();
   c.db.prepare('INSERT INTO users (id, email, name, pw_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid, email, name, hashPassword(pw), isFirst || email === process.env.KARYA_ADMIN_EMAIL ? 1 : 0, now());
-  c.db.prepare('INSERT INTO workspaces (id, name, industry, settings, created_at) VALUES (?, ?, ?, ?, ?)').run(ws, business, String(c.body.industry ?? 'other'), JSON.stringify({ maxDiscount: 10, goal: c.body.goal ?? '' }), now());
+  c.db.prepare('INSERT INTO workspaces (id, name, industry, settings, created_at) VALUES (?, ?, ?, ?, ?)').run(ws, business, String(c.body.industry ?? 'other'), JSON.stringify({ maxDiscount: 10, goal: c.body.goal ?? '', whatsapp: String(c.body.whatsapp ?? '').replace(/\D/g, '').slice(0, 15) }), now());
   c.db.prepare('INSERT INTO members (user_id, workspace_id, role) VALUES (?, ?, ?)').run(uid, ws, 'owner');
   ledgerAdd(c.db, ws, planById('trial').credits, 'Trial credits');
   saveBrand(c.db, ws, DEFAULT_BRAND(business), 'Created');
@@ -151,7 +160,7 @@ route('POST', '/api/auth/login', 'none', (c) => {
 route('POST', '/api/auth/logout', 'user', (c) => {
   const t = cookie(c.req, 'karya_session');
   if (t) c.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(t));
-  c.res.setHeader('set-cookie', 'karya_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  c.res.setHeader('set-cookie', ['karya_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0', `karya_signed_in=; SameSite=Lax; Path=/; Max-Age=0${cookieDomain()}`]);
   return { ok: true };
 });
 
@@ -505,7 +514,7 @@ route('POST', '/api/team/invites', 'user', (c) => {
   const tok = token();
   c.db.prepare('INSERT INTO invites (id, token_hash, workspace_id, email, role, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id('inv'), sha256(tok), c.ws!, email, role, c.user.id, Date.now());
   audit(c.db, c.ws!, c.user.id, 'team.invited', { email, role });
-  return { link: `${(process.env.KARYA_PUBLIC_URL ?? '').replace(/\/$/, '')}/signup?invite=${tok}`, expiresInDays: INVITE_DAYS };
+  return { link: `${(process.env.KARYA_APP_URL || process.env.KARYA_PUBLIC_URL || '').replace(/\/$/, '')}/signup?invite=${tok}`, expiresInDays: INVITE_DAYS };
 });
 route('DELETE', '/api/team/invites/:id', 'user', (c) => { ownerOnly(c); c.db.prepare('DELETE FROM invites WHERE id = ? AND workspace_id = ?').run(c.params.id, c.ws!); return { ok: true }; });
 route('DELETE', '/api/team/members/:userId', 'user', (c) => {
@@ -556,6 +565,29 @@ route('GET', '/api/admin/overview', 'admin', (c) => {
   const tpl = (c.db.prepare("SELECT a.template_id, COUNT(r.id) AS runs, SUM(r.status = 'failed') AS failed FROM automations a LEFT JOIN runs r ON r.automation_id = a.id GROUP BY a.template_id").all() as any[]);
   return { tenants, templates: tpl, plans: PLANS, routing: DEFAULT_ROUTING, models: MODELS };
 });
+// Password reset without email: the Karya team confirms who is asking, then sends this one-time link (24 hours).
+const RESET_HOURS = 24;
+route('POST', '/api/admin/password-reset', 'admin', (c) => {
+  const email = str(c.body.email, 'email', 200).toLowerCase();
+  const u = c.db.prepare('SELECT id FROM users WHERE email = ?').get(email) as any;
+  if (!u) throw new HttpError(404, 'no account with this email');
+  const tok = token();
+  c.db.prepare('INSERT INTO password_resets (token_hash, user_id, created_by, created_at) VALUES (?, ?, ?, ?)').run(sha256(tok), u.id, c.user.id, Date.now());
+  audit(c.db, c.ws!, c.user.id, 'admin.password_reset_link', { email });
+  return { link: `${(process.env.KARYA_APP_URL || process.env.KARYA_PUBLIC_URL || '').replace(/\/$/, '')}/login/reset?token=${tok}`, expiresInHours: RESET_HOURS };
+});
+
+route('POST', '/api/auth/reset', 'none', (c) => {
+  const tok = str(c.body.token, 'token', 200), pw = str(c.body.password, 'password', 200);
+  if (pw.length < 8) throw new HttpError(400, 'password must be at least 8 characters');
+  const r = c.db.prepare('SELECT * FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND created_at > ?').get(sha256(tok), Date.now() - RESET_HOURS * 3600000) as any;
+  if (!r) throw new HttpError(400, 'this reset link has expired or was already used; ask for a new one');
+  c.db.prepare('UPDATE users SET pw_hash = ? WHERE id = ?').run(hashPassword(pw), r.user_id);
+  c.db.prepare('UPDATE password_resets SET used_at = ? WHERE token_hash = ?').run(Date.now(), r.token_hash);
+  c.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(r.user_id);   // sign out everywhere
+  return { ok: true };
+});
+
 route('POST', '/api/admin/tenants/:id', 'admin', (c) => {
   if (c.body.plan) c.db.prepare('UPDATE workspaces SET plan = ? WHERE id = ?').run(planById(String(c.body.plan)).id, c.params.id);
   if (c.body.paused !== undefined) c.db.prepare('UPDATE workspaces SET paused = ? WHERE id = ?').run(c.body.paused ? 1 : 0, c.params.id);
@@ -622,7 +654,7 @@ async function readBody(req: IncomingMessage): Promise<any> {
 // without JavaScript. The signed-in app is the React build (apps/web/dist) and is never indexed.
 const SITE_DIST = join(import.meta.dirname, '../../site/dist');
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8' };
-const SPA = (p: string) => p === '/login' || p === '/signup' || p === '/app' || p.startsWith('/app/');
+const SPA = (p: string) => p === '/login' || p === '/login/forgot' || p === '/login/reset' || p === '/signup' || p === '/app' || p.startsWith('/app/');
 const REDIRECTS: Record<string, string> = { '/automations/voice-to-crm': '/voice-notes-to-crm', '/index.html': '/', '/home': '/' };
 const textCache = new Map<string, Buffer>();
 
@@ -632,6 +664,15 @@ export function siteOrigin(req: IncomingMessage): string {
   const host = String(req.headers.host ?? 'localhost').replace(/[^\w.:-]/g, '');
   return `http://${host}`;
 }
+
+/** Where Sign in / Start free / Open Karya point. Empty = this same server (/login, /signup, /app).
+ *  Set KARYA_APP_URL (e.g. https://app.karya.in) to run the app on its own hostname. */
+export function appBase(): string {
+  const a = (process.env.KARYA_APP_URL ?? '').replace(/\/$/, '');
+  return /^https?:\/\/[\w.:-]+$/.test(a) ? a : '';
+}
+const appHost = () => { const a = appBase(); return a ? new URL(a).host : ''; };
+const reqHost = (req: IncomingMessage) => String(req.headers.host ?? '').toLowerCase();
 
 function inside(root: string, path: string): string | null {
   const file = join(root, normalize(path));
@@ -643,8 +684,8 @@ function sendFile(res: ServerResponse, req: IncomingMessage, file: string, statu
   let body: Buffer = readFileSync(file) as Buffer;
   if (/^(text|application\/(xml|json))/.test(type) && file.startsWith(SITE_DIST)) {
     const origin = siteOrigin(req);
-    const key = `${origin}|${file}|${statSync(file).mtimeMs}`;
-    body = textCache.get(key) ?? (() => { const b = Buffer.from(body.toString('utf8').replaceAll('__ORIGIN__', origin)); if (textCache.size > 500) textCache.clear(); textCache.set(key, b); return b; })();
+    const key = `${origin}|${appBase()}|${file}|${statSync(file).mtimeMs}`;
+    body = textCache.get(key) ?? (() => { const b = Buffer.from(body.toString('utf8').replaceAll('__ORIGIN__', origin).replaceAll('__APP__', appBase())); if (textCache.size > 500) textCache.clear(); textCache.set(key, b); return b; })();
   }
   res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, 'cache-control': cache, 'content-length': body.length });
   res.end(req.method === 'HEAD' ? undefined : body);
@@ -655,7 +696,22 @@ function redirect301(res: ServerResponse, to: string) {
   res.end();
 }
 
-function serveStatic(path: string, req: IncomingMessage, res: ServerResponse): boolean {
+function redirect302(res: ServerResponse, to: string) {
+  res.writeHead(302, { ...SECURITY_HEADERS, location: to, 'cache-control': 'no-store' });
+  res.end();
+}
+
+function serveStatic(path: string, req: IncomingMessage, res: ServerResponse, search = ''): boolean {
+  // Two hostnames (website + app.*): each serves only its own pages and sends people to the other for the rest.
+  const ah = appHost();
+  if (ah) {
+    const onApp = reqHost(req) === ah;
+    const shared = path.startsWith('/s/') || path.startsWith('/assets/') || ['/favicon.svg', '/manifest.webmanifest', '/robots.txt'].includes(path);
+    if (onApp && path === '/') { redirect302(res, '/app'); return true; }
+    if (onApp && !SPA(path) && !shared) { redirect301(res, siteOrigin(req) + path + search); return true; }
+    if (!onApp && SPA(path)) { redirect302(res, appBase() + path + search); return true; }
+    if (onApp && path === '/robots.txt') { res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'text/plain' }); res.end('User-agent: *\nDisallow: /\n'); return true; }
+  }
   // IndexNow ownership file: /<key>.txt containing the key (only when INDEXNOW_KEY is set).
   const key = process.env.INDEXNOW_KEY;
   if (key && /^[a-zA-Z0-9-]{8,128}$/.test(key) && path === `/${key}.txt`) { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(key); return true; }
@@ -693,7 +749,7 @@ export function makeServer(db: DB) {
       if (url.pathname.startsWith('/mcp/')) return await handleMcp(db, req, res, url.pathname.split('/')[2], await readBody(req));
       const m = match(req.method ?? 'GET', url.pathname);
       if (!m) {
-        if ((req.method === 'GET' || req.method === 'HEAD') && !url.pathname.startsWith('/api/') && serveStatic(url.pathname, req, res)) return;
+        if ((req.method === 'GET' || req.method === 'HEAD') && !url.pathname.startsWith('/api/') && serveStatic(url.pathname, req, res, url.search)) return;
         return send(404, { error: 'not found' });
       }
       const ip = clientIp(req);
@@ -727,6 +783,11 @@ function health(db: DB) {
 const ROLE = (process.env.KARYA_ROLE ?? 'all') as 'all' | 'web' | 'worker';
 if (import.meta.main) {
   if (process.env.NODE_ENV === 'production' && !process.env.KARYA_PUBLIC_URL) console.warn('KARYA_PUBLIC_URL is not set: CRM sign-in will stay in demo mode');
+  // Launch checks for what customers see: a real support address (shown on Forgot password and the website).
+  const contact = process.env.SITE_CONTACT_EMAIL ?? '';
+  if (process.env.NODE_ENV === 'production' && (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact) || /@(example\.|karya\.example|test\.)|yourdomain/i.test(contact)))
+    console.error('LAUNCH CHECK: SITE_CONTACT_EMAIL is missing or a placeholder. Customers who forget their password have no one to contact.');
+  if (process.env.NODE_ENV === 'production' && !process.env.KARYA_ADMIN_EMAIL) console.warn('KARYA_ADMIN_EMAIL is not set: the first account to sign up becomes platform admin.');
   const db = openDb();
   const port = Number(process.env.PORT ?? 8787);
   const server = ROLE !== 'worker' ? makeServer(db).listen(port, () => console.log(`Karya ${ROLE} listening on :${port}`)) : null;

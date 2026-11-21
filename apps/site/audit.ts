@@ -84,8 +84,9 @@ export function auditSite(dist: string): { issues: Issue[]; pages: string[] } {
     if (!p.links.length) add(p.path, 'no_outgoing_links', 'warning', 'page links nowhere');
     for (const href of p.links) {
       if (/^(https?:|mailto:|#)/.test(href)) continue;
+      if (href.startsWith('__APP__')) { if (!/^__APP__\/(login|signup|app)(\?|$|\/)/.test(href)) add(p.path, 'broken_app_link', 'critical', href); continue; }
       const path = href.split('#')[0].split('?')[0] || p.path;
-      if (APP_ROUTES.has(path) || path.startsWith('/s/') || path === '/llms.txt') continue;
+      if (APP_ROUTES.has(path) || path.startsWith('/s/') || path === '/llms.txt' || path === '/sitemap.xml') continue;
       if (!known.has(path)) add(p.path, 'broken_internal_link', 'critical', href);
     }
     // JSON-LD must parse and be well-formed

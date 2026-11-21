@@ -45,7 +45,7 @@ const HI: Record<string, string> = {
   Approve: 'मंज़ूर करें', Reject: 'अस्वीकार करें', Edit: 'बदलें', Save: 'सेव करें', Cancel: 'रद्द करें',
   'Hours saved': 'घंटे बचे', 'Waiting for you': 'आपका इंतज़ार', 'Messages sent': 'मैसेज भेजे', 'AI credits left': 'AI क्रेडिट बाकी',
   'Good morning': 'सुप्रभात', 'Good afternoon': 'नमस्ते', 'Good evening': 'शुभ संध्या',
-  'Nothing waiting': 'कुछ बाकी नहीं', 'Approve all low-risk': 'सभी कम-जोखिम मंज़ूर करें', 'Sign out': 'साइन आउट',
+  'Nothing waiting': 'कुछ बाकी नहीं', 'Approve all low-risk': 'सभी कम-जोखिम मंज़ूर करें', 'Sign out': 'साइन आउट', 'Help and FAQ': 'मदद और सवाल', 'Karya website': 'Karya वेबसाइट', 'Pricing': 'कीमतें',
 };
 const LangCtx = createContext<{ lang: 'en' | 'hi'; setLang: (l: 'en' | 'hi') => void }>({ lang: 'en', setLang: () => {} });
 export function LangProvider({ children }: { children: ReactNode }) {

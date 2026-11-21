@@ -50,7 +50,8 @@ customers ──HTTPS──▶ Cloudflare (DNS, TLS, WAF, rate limits, caching)
 1. Add your domain to Cloudflare.
 2. **Zero Trust → Networks → Tunnels → Create tunnel (cloudflared).**
    - Copy the token into `CLOUDFLARE_TUNNEL_TOKEN`.
-   - Add a public hostname: `app.yourdomain.in` → `http://web:8787`.
+   - Add two public hostnames, both → `http://web:8787`: `yourdomain.in` (the website) and `app.yourdomain.in` (the app). Add `www.yourdomain.in` too and redirect it to `yourdomain.in` with a Cloudflare redirect rule.
+   - In `.env`: `KARYA_PUBLIC_URL=https://yourdomain.in`, `KARYA_APP_URL=https://app.yourdomain.in`, `KARYA_COOKIE_DOMAIN=.yourdomain.in`. The same container serves both: the website sends Sign in / Start free to the app, and the app's logo, help and sign-out lead back to the website.
 3. **R2:**
    - Create buckets `karya-audio` and `karya-backup`.
    - Create an API token with Object Read & Write on both.
@@ -79,7 +80,7 @@ cd deploy && docker compose --env-file ../.env up -d --build
 docker compose ps                         # web, 2 × worker, litestream, cloudflared: all "healthy"/running
 curl -s localhost:8787/healthz            # from inside: docker compose exec web node -e "fetch('http://127.0.0.1:8787/healthz').then(r=>r.text()).then(console.log)"
 ```
-Open `https://app.yourdomain.in`. The first account to sign up becomes the platform admin.
+Open `https://yourdomain.in` (the website) and click **Start free**, which takes you to `https://app.yourdomain.in/signup`. The first account to sign up becomes the platform admin.
 
 ## Operations
 - **Updates:** `git pull && docker compose up -d --build`. Workers finish their in-flight runs (up to 30 s) before stopping. A run left stuck by a crash is picked up again after 30 minutes without progress.

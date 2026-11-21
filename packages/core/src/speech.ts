@@ -24,6 +24,7 @@ export interface SpeechResult {
   languageName: string;
   native: string;            // transcript in the spoken language and script
   english: string;           // English translation
+  sample?: boolean;          // a built-in sample note (onboarding, demo), not a customer's audio
   durationSec: number;
   provider: 'sarvam' | 'demo' | 'text';
   costInr: number;
@@ -134,7 +135,9 @@ export async function transcribeAudio(audio: Buffer | null, o: TranscribeOptions
   }
   if (!o.sarvamKey) {
     const s = DEMO_SAMPLES[demoPick(audio, o.demoSample)];
-    return { ...s, languageName: languageName(s.language), provider: 'demo', costInr: 0, chunks: 1, note: 'Demo transcript. Connect Sarvam (or set SARVAM_API_KEY) to transcribe the real audio.' };
+    return { ...s, languageName: languageName(s.language), provider: 'demo', costInr: 0, chunks: 1, sample: !!o.demoSample,
+      // Owner-facing words; the setup detail (SARVAM_API_KEY) lives in the docs, not in the product.
+      note: o.demoSample ? "This is a sample voice note. Your customers' real notes appear here." : 'This is a sample transcript. Connect Indian-language speech in Connections to transcribe your real audio.' };
   }
   if (!audio?.length) throw new Error('no audio was received');
   const wav = await toWav16k(audio);

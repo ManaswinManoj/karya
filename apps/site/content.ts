@@ -9,6 +9,8 @@ export const SITE = {
   locale: 'en_IN',
   lang: 'en-IN',
   contactEmail: process.env.SITE_CONTACT_EMAIL ?? '',
+  /** A staffed WhatsApp number in international format without +, e.g. 919876543210. Shown only when set. */
+  whatsapp: (process.env.SITE_WHATSAPP ?? '').replace(/\D/g, ''),
 };
 
 export const ONE_LINER = 'Karya is an AI back office for Indian businesses. It reads customer emails, WhatsApp messages and voice notes in Tamil, Hindi and other Indian languages, drafts the reply or fills your CRM, and waits for you to approve before anything is sent or saved.';

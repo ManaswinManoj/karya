@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { api, Router, useRoute, LangProvider, Toasts, Loading } from './lib.tsx';
-import { Login, Signup, NotFound } from './public.tsx';
+import { Login, Signup, Forgot, Reset, NotFound, nextPath } from './public.tsx';
 import { Shell, Onboarding, Home, Approvals, More, usePending, type Me } from './app.tsx';
 import { Automations, AutomationDetail, Connections, Brand, Knowledge, Activity, RunDetail, Insights, Billing, Settings, Admin } from './pages.tsx';
 
@@ -15,20 +15,28 @@ function App() {
   const p = path.split('?')[0];
 
   useEffect(() => {
-    const titles: Record<string, string> = { '/login': 'Sign in · Karya', '/signup': 'Start free · Karya' };
+    const titles: Record<string, string> = { '/login': 'Sign in · Karya', '/signup': 'Start free · Karya', '/login/forgot': 'Forgot password · Karya', '/login/reset': 'New password · Karya' };
     document.title = titles[p] ?? `${(p.split('/')[2] ?? 'home').replace(/^\w/, (c) => c.toUpperCase())} · Karya`;
     document.getElementById('main')?.focus?.({ preventScroll: true });
   }, [p]);
 
+  const signOut = async () => {
+    await api('/api/auth/logout', { body: {} }).catch(() => {});
+    const site = await api<{ site: string }>('/api/public/config').then((c) => c.site).catch(() => '');
+    setMe(null); location.href = `${site}/?signed_out=1`;
+  };
   if (me === undefined) return <Loading />;
-  const authed = () => loadMe().then(() => go('/app'));
+  const authed = () => loadMe().then(() => go(nextPath()));
   // The public website at / is static HTML served by the API server, not part of this app.
   if (p === '/') { location.href = '/'; return null; }
-  if (p === '/login') return me ? (go('/app'), null) : <Login onAuthed={authed} />;
+  if (p === '/login/forgot') return <Forgot />;
+  if (p === '/login/reset') return <Reset />;
+  if (p === '/login') return me ? (go(nextPath()), null) : <Login onAuthed={authed} />;
   if (p === '/signup') return me ? (go('/app'), null) : <Signup onAuthed={authed} />;
   if (!p.startsWith('/app')) return <NotFound />;
-  if (!me) { go('/login'); return null; }
-  if (!me.onboarded) return <Onboarding me={me} done={loadMe} />;
+  // Deep links survive sign-in: /app/approvals/123 → /login?next=… → back to the same page.
+  if (!me) { go(p === '/app' ? '/login' : `/login?next=${encodeURIComponent(path)}`); return null; }
+  if (!me.onboarded) return <Onboarding me={me} done={loadMe} onSignOut={signOut} />;
 
   const seg = p.split('/').slice(2);
   const page = (() => {
@@ -48,7 +56,7 @@ function App() {
       default: return <NotFound />;
     }
   })();
-  const signOut = async () => { await api('/api/auth/logout', { body: {} }).catch(() => {}); setMe(null); location.href = '/'; };
+
   return <Shell me={me} pending={pending.n} onSignOut={signOut}><div key={p}>{page}</div></Shell>;
 }
 

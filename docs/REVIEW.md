@@ -6,15 +6,29 @@ The review was run with the ECC reviewer checklists (security-review, typescript
 
 | Suite | Result |
 |---|---|
-| All unit + API + site tests (core, voice, CRM, orchestration, team, scale, tenancy, security, SEO audit) | **72 / 72 pass** |
+| All unit + API + site tests (core, voice, CRM, orchestration, team, scale, tenancy, security, SEO audit, website↔app journey, password reset) | **76 / 76 pass** |
 | Site audit (OpenSEO checks + AI-crawler access + scroll-craft copy rules), 64 pages | **0 critical, 0 warnings** |
 | axe-core on every public page at 1280px and 390px (128 page loads) | **0 violations** |
 | Strict TypeScript (core + API + site + web) | 0 errors |
-| Browser journey in Chrome (desktop 1366×900 + mobile 390×844) | **27 / 27 steps pass** |
+| Browser journey in Chrome (desktop 1366×900 + mobile 390×844) | **30 / 30 steps pass** |
 | axe-core (WCAG 2.1 AA + best practice), 31 screens | **0 serious / critical** |
 | `docker compose config` for the Oracle deploy | valid (the image build itself wasn't run here: no Docker daemon in this sandbox) |
 | Mobile horizontal overflow | none |
 | JavaScript exceptions | none (the 8 console entries are the intentional 4xx responses from negative tests, incl. the 404 page check) |
+
+## Round 5: website → sign in → app, reviewed with a CXO
+
+The founder's review: the homepage looked like the inside of the app, and sign-in had no way back to the website. A CXO review agent wrote the brief, then signed off the rebuild over two rounds. Decisions and disagreements are in `docs/CX.md`.
+
+- A real marketing homepage: hero copy, a finished sample card on first paint, How it works, a playable demo (autoplay in view; Pause, Play and Replay; language tabs), control, industries, automations, pricing, FAQ, a closing CTA.
+- A website header with underlined current page, Sign in and Start free, "Open Karya" when signed in, a mobile menu sheet, and a sticky Start free on phones.
+- Auth pages in the website's look: back to website, a reassurance column, show/hide password, optional WhatsApp number, a forgot-password route, and admin-issued one-time reset links.
+- Onboarding with a header, labelled steps and Skip (lands on a sample voice note to approve). The app sidebar and More page link to Help and the website. Sign-out returns to the website with a notice.
+- Optional split hostnames (`KARYA_APP_URL`, `KARYA_COOKIE_DOMAIN`) with cross-redirects, app-host OAuth and invite links, and robots blocked on the app host.
+- Bugs found in review and fixed:
+  - the mobile menu sheet collapsed (the header's `backdrop-filter` became the fixed sheet's containing block);
+  - the demo looked empty before it played;
+  - the "Karya is new" section showed with no contact configured.
 
 ## Round 4: the public website (scroll-craft + open-seo)
 

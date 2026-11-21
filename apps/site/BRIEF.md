@@ -55,3 +55,8 @@ Chosen because the honest pitch is "watch what it does", and Karya has a real en
 Navigation is app chrome: a tab strip (Inbox, Automations, Industries, Pricing, Questions) that links to the real pages.
 
 **Reduced motion:** every state is shown at once, the translation is shown side by side, and the evidence is shown as plain labels.
+
+
+## Revision after the CXO review (2026-11)
+
+The pinned scroll act was replaced. First-time visitors, often on phones and arriving from WhatsApp, saw an empty app-like panel and had no idea what Karya was. The homepage now leads with the answer and a finished sample card. The bilingual flip with evidence threads survives as a demo that plays when it comes into view and can be paused. The scroll-craft engine is no longer loaded; its taste floor still applies, enforced by `audit.ts`. See `docs/CX.md`.

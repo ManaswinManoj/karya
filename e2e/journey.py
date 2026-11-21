@@ -4,7 +4,7 @@ Runs on desktop and mobile, takes screenshots, and runs axe-core accessibility c
 
 Usage: python3 e2e/journey.py [base_url]   (server must be running)
 """
-import json, os, sys, time
+import json, os, re, sys, time
 from playwright.sync_api import sync_playwright, expect
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8787"
@@ -48,14 +48,18 @@ with sync_playwright() as p:
 
     # ---------- marketing ----------
     page.goto(BASE + "/")
-    expect(page.get_by_role("heading", level=1)).to_contain_text("CRM records out")
-    expect(page.locator(".sentences li")).to_have_count(6)
-    page.mouse.wheel(0, 2600); page.wait_for_timeout(600)
-    expect(page.locator(".sentences li.flipped").first).to_be_visible()
-    expect(page.locator("[data-approve]").first).to_be_visible()
-    shot(page, "01-landing-desktop", full=False); axe(page, "landing"); step("Homepage live demo: Tamil voice note flips to English and fills the CRM record as you scroll")
-    page.get_by_role("button", name="Priya Sharma").click()
-    expect(page.locator("[data-surface]")).to_have_attribute("data-sample", "hi"); step("Switching the sample loads the Hindi clinic voice note")
+    expect(page.get_by_role("heading", level=1)).to_contain_text("voice notes into CRM leads")
+    expect(page.locator(".hero-card")).to_contain_text("₹85,00,000")
+    expect(page.locator(".site-head").get_by_role("link", name="Start free")).to_be_visible()
+    shot(page, "01-landing-desktop", full=False); axe(page, "landing"); step("Homepage hero: headline, Start free, and a finished sample approval card on first paint")
+    page.get_by_role("link", name="See a 30-second example").click()
+    expect(page.locator("[data-status]")).to_contain_text("Understood", timeout=10000)
+    expect(page.locator("[data-status]")).to_contain_text("Waiting for you", timeout=20000)
+    expect(page.locator("#demo [data-approve]").first).to_be_visible()
+    expect(page.locator("[data-play]")).to_have_text("Replay the example")
+    shot(page, "01b-demo-played", full=False); step("Demo plays once in view: Tamil note → English → CRM fields → checks → waiting for approval")
+    page.get_by_role("tab", name="Hindi").click()
+    expect(page.locator("[data-surface]")).to_have_attribute("data-sample", "hi"); step("Language tabs load the Hindi clinic voice note")
     for path, h1 in [("/automations", "automations"), ("/voice-notes-to-crm", "voice"), ("/pricing", "Pricing"), ("/industries/real-estate", "")]:
         page.goto(BASE + path); expect(page.locator("h1")).to_have_count(1); axe(page, "site" + path.replace("/", "-"))
     step("Public pages (automations hub, voice-notes pillar, pricing, industry) pass axe")
@@ -65,14 +69,14 @@ with sync_playwright() as p:
     page.goto(BASE + "/")
     page.locator("#start input[type=email]").fill("asha@sharmadental.in")
     page.locator("#start").get_by_role("button", name="Start free").click()
-    expect(page.get_by_label("Work email")).to_have_value("asha@sharmadental.in"); step("Homepage email carries into the signup form")
+    expect(page.get_by_label("Email", exact=True)).to_have_value("asha@sharmadental.in"); step("Homepage email carries into the signup form")
     page.get_by_label("Your name").fill("Asha Sharma")
     page.get_by_label("Business name").fill("Sharma Dental Clinic")
-    page.get_by_label("Password").fill("short")
+    page.get_by_label("Password", exact=True).fill("short")
     page.get_by_role("button", name="Create account").click()
     expect(page.get_by_role("alert")).to_contain_text("at least 8")
     axe(page, "signup"); shot(page, "02-signup-error", full=False)
-    page.get_by_label("Password").fill("correct horse battery")
+    page.get_by_label("Password", exact=True).fill("correct horse battery")
     page.get_by_role("button", name="Create account").click()
     step("Signup shows a clear error, then creates the account")
 
@@ -265,6 +269,14 @@ with sync_playwright() as p:
     page.get_by_role("button", name="View in English").click()
     step("Hindi toggle translates navigation")
 
+    # ---------- website ↔ app while signed in ----------
+    page.goto(BASE + "/pricing")
+    expect(page.locator(".site-head").get_by_role("link", name="Open Karya")).to_be_visible()
+    expect(page.locator(".site-head").get_by_role("link", name="Sign in")).to_be_hidden()
+    page.locator(".site-head").get_by_role("link", name="Open Karya").click()
+    page.wait_for_url(re.compile(r"/app$")); expect(page.locator("aside.side").get_by_role("link", name=re.compile("Karya website"))).to_be_visible()
+    step("Signed in: the website shows 'Open Karya', and the app links back to the website")
+
     # ---------- mobile ----------
     m = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, bypass_csp=True, storage_state=ctx.storage_state())
     mp = m.new_page()
@@ -282,17 +294,24 @@ with sync_playwright() as p:
 
     # ---------- sign out and protected routes ----------
     page.get_by_role("button", name="Sign out").click()
-    page.wait_for_url(BASE + "/"); expect(page.locator(".live h1")).to_be_visible()  # sign-out lands on the public homepage
+    page.wait_for_url(re.compile(r"/(\?signed_out=1)?$")); expect(page.locator(".hero h1")).to_be_visible()  # sign-out lands on the website
+    expect(page.locator("[data-signed-out]")).to_be_visible(); expect(page.locator(".site-head").get_by_role("link", name="Sign in")).to_be_visible()
+    step("Sign-out lands on the website with a 'signed out' notice")
     page.goto(BASE + "/app/approvals")
     expect(page.get_by_role("heading", name="Welcome back")).to_be_visible()
-    step("Sign out; protected pages redirect to sign in")
+    expect(page.get_by_role("link", name="← Back to website")).to_be_visible()
+    page.get_by_label("Email", exact=True).fill("asha@sharmadental.in"); page.get_by_label("Password", exact=True).fill("correct horse battery")
+    page.get_by_role("button", name="Sign in").click()
+    page.wait_for_url(re.compile(r"/app/approvals$"))
+    step("Deep link survives sign-in: /app/approvals → sign in → back to /app/approvals")
+    page.locator("header.topbar").get_by_role("button", name="Sign out").click(); page.wait_for_url(re.compile(r"/(\?signed_out=1)?$"))
 
     # ---------- second business: voice-notes onboarding + team invite ----------
     p2 = browser.new_context(viewport={"width": 1280, "height": 860}, bypass_csp=True).new_page()
     p2.on("pageerror", lambda e: results["console_errors"].append("p2: " + str(e)))
     p2.goto(BASE + "/signup")
     p2.get_by_label("Your name").fill("Kavya Raman"); p2.get_by_label("Business name").fill("Chennai Homes")
-    p2.get_by_label("Work email").fill("kavya@chennaihomes.in"); p2.get_by_label("Password").fill("correct horse battery")
+    p2.get_by_label("Email", exact=True).fill("kavya@chennaihomes.in"); p2.get_by_label("Password", exact=True).fill("correct horse battery")
     p2.get_by_role("button", name="Create account").click()
     p2.get_by_label("About your business").fill("Chennai Homes sells apartments in Anna Nagar and Velachery. 2BHK from 85 lakh. Site visits daily 10am-6pm.")
     p2.get_by_role("button", name="Scan my brand").click()
@@ -324,10 +343,10 @@ with sync_playwright() as p:
     p3 = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, bypass_csp=True).new_page()
     p3.goto(link.replace("http://localhost:8787", BASE) if link.startswith("http") else BASE + link)
     expect(p3.get_by_role("heading", level=1)).to_contain_text("Join Chennai Homes")
-    expect(p3.get_by_label("Work email")).to_have_value("front@chennaihomes.in")
+    expect(p3.get_by_label("Email", exact=True)).to_have_value("front@chennaihomes.in")
     expect(p3.get_by_label("Business name")).to_have_count(0)
     shot(p3, "32-join-team-mobile", full=False); axe(p3, "join-team")
-    p3.get_by_label("Your name").fill("Ravi"); p3.get_by_label("Password").fill("correct horse battery")
+    p3.get_by_label("Your name").fill("Ravi"); p3.get_by_label("Password", exact=True).fill("correct horse battery")
     p3.get_by_role("button", name="Join the team").click()
     expect(p3.locator("nav.tabbar")).to_be_visible()
     p3.locator("nav.tabbar").get_by_role("link", name="Approvals").click()

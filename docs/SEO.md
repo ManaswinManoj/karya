@@ -15,7 +15,7 @@ Own the query cluster **"voice note to CRM" in Indian languages**. Tools that pu
 
 | Page family | URLs | Target intent | Structured data |
 | --- | --- | --- | --- |
-| Home (live demo) | `/` | Brand + "WhatsApp voice note to CRM" | Organization, WebSite, SoftwareApplication (INR offers) |
+| Home | `/` | Brand + "WhatsApp voice note to CRM" | Organization, WebSite, SoftwareApplication (INR offers), FAQPage |
 | Pillar | `/voice-notes-to-crm` | "voice note to CRM", "Tamil/Hindi voice note to Zoho" | FAQPage, BreadcrumbList |
 | Industries (5) | `/industries/real-estate`, `/clinics`, `/wholesale-orders`, `/sales-teams`, `/customer-support` | "real estate lead capture WhatsApp India", "clinic appointment WhatsApp" | FAQPage, BreadcrumbList |
 | Automations hub + 51 pages | `/automations`, `/automations/{id}` | "{task} automation for small business" | ItemList, FAQPage, BreadcrumbList |
@@ -26,6 +26,7 @@ Every page is server-rendered HTML: crawlers and AI fetchers that do not run Jav
 
 ## AEO / GEO (being quoted by AI answers)
 
+- **The homepage hero answers the question in its first screen** (what, for whom, which CRMs, price), and the finished sample card is in the HTML, so crawlers and link previews see the result, not an empty demo.
 - **Answer first.** Every page opens with a one-paragraph answer under the H1 that names Karya, says what it does and what the reader approves. AI answers lift these paragraphs.
 - **Real, specific facts.** Prices, credit costs and the sample runs are generated from the product's own code (`PLANS`, `CREDIT_WEIGHTS`, `runVoiceDemo`, `runTemplateDemo`), so the site can never drift from the product. No invented stats, no review stars (a test fails if `aggregateRating` appears).
 - **FAQs with real questions**, marked up as FAQPage, three per automation and up to fourteen site-wide.

@@ -87,7 +87,7 @@ async function automationPage(t: Template) {
     <ul class="did">${d.actions.map((a) => `<li><b>${esc(a.label)}</b>${a.to ? ` to ${esc(a.to)}` : ''}</li>`).join('') || '<li>Nothing was sent: the run stopped where it should.</li>'}</ul></div></div></section>`;
   const body = `<article class="page">
   <header class="page-head"><p class="kicker"><a href="/automations#${CATEGORY_SLUG[t.category]}">${esc(t.category)}</a></p><h1>${esc(t.name)}</h1><p class="lead">${esc(lead)}</p>
-    <p class="cta-line"><a class="btn primary" href="/signup">Start free</a> <span class="muted">300 credits, no card</span></p></header>
+    <p class="cta-line"><a class="btn primary" href="__APP__/signup?automation=${t.id}">Start free with ${esc(t.name)}</a> <span class="muted">${PLANS[0].credits} credits, no card</span></p></header>
   <section aria-labelledby="how"><h2 id="how">How it works</h2><ol class="steps">${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></section>
   ${example}
   <section aria-labelledby="apps"><h2 id="apps">Apps it connects to</h2><ul class="apps">${apps.map((a) => `<li><a href="/integrations#${a.id}">${esc(a.name)}</a> <span class="tag ${LIVE_APPS.has(a.id) ? 'live' : ''}">${LIVE_APPS.has(a.id) ? 'Live' : 'Preview'}</span></li>`).join('')}</ul></section>
@@ -139,7 +139,7 @@ async function industryPages() {
     const map = PRESETS[ind.preset].map;
     const faq = [...ind.faq, { q: 'Which CRM does it save to?', a: 'Zoho CRM and HubSpot connect with one sign-in. Any other CRM works through a webhook (Zapier, Make, n8n or its own API).' }];
     const body = `<article class="page"><header class="page-head"><p class="kicker"><a href="/industries">Industries</a></p><h1>${esc(ind.h1)}</h1><p class="lead">${esc(ind.lead)}</p>
-      <p class="cta-line"><a class="btn primary" href="/signup">Start free</a> <span class="muted">300 credits, no card</span></p></header>
+      <p class="cta-line"><a class="btn primary" href="__APP__/signup">Start free</a> <span class="muted">300 credits, no card</span></p></header>
       <section aria-labelledby="who"><h2 id="who">Who it's for</h2><p>${esc(ind.who)}</p></section>
       <section aria-labelledby="sample"><h2 id="sample">A voice note, start to finish</h2>${voiceSample(v, `A ${LANGUAGES[v.speech.language]} voice note run through Karya's ${PRESETS[ind.preset].label.toLowerCase()} setup`)}</section>
       <section aria-labelledby="fields"><h2 id="fields">The fields Karya fills</h2><table><thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead><tbody>${map.fields.map((f) => `<tr><td>${esc(f.label)}${f.required ? ' <span class="tag">Required</span>' : ''}</td><td>${esc(f.type === 'enum' ? 'Choice' : f.type === 'money' ? 'Amount (₹)' : f.type.charAt(0).toUpperCase() + f.type.slice(1))}</td><td>${esc(f.options ? f.options.join(', ') : f.hint ?? '')}</td></tr>`).join('')}</tbody></table>
@@ -170,7 +170,7 @@ async function voicePillar() {
   ];
   const body = `<article class="page"><header class="page-head"><h1>Turn voice notes in any Indian language into CRM records</h1>
     <p class="lead">Karya transcribes customer voice notes in Tamil, Hindi, Telugu and 19 more Indian languages, translates them into English, fills the fields your CRM needs, and waits for you to approve before saving to Zoho CRM, HubSpot or any other CRM.</p>
-    <p class="cta-line"><a class="btn primary" href="/signup">Start free</a> <span class="muted">or <a href="/">watch one run on the home page</a></span></p></header>
+    <p class="cta-line"><a class="btn primary" href="__APP__/signup">Start free</a> <span class="muted">or <a href="/#demo">watch one run on the home page</a></span></p></header>
     <section aria-labelledby="how"><h2 id="how">How it works</h2><ol class="steps">${stepsOf(t).map((s) => `<li>${esc(s)}</li>`).join('')}</ol></section>
     <section aria-labelledby="ex"><h2 id="ex">One voice note, start to finish</h2>${voiceSample(v, 'A Tamil property enquiry, run through the real-estate setup')}</section>
     <section aria-labelledby="checks"><h2 id="checks">Checks before anything is saved</h2><ul class="plain">
@@ -197,7 +197,7 @@ function pricingPage() {
   const faq = GENERAL_FAQ.filter((f) => /cost|credits|own OpenAI|team/i.test(f.q));
   const body = `<article class="page wide"><header class="page-head"><h1>Karya pricing</h1><p class="lead">Start free with ${PLANS[0].credits} AI credits and no card. Paid plans run from ${inr(paid[0].priceInr)} to ${inr(paid.at(-1)!.priceInr)} a month plus GST. Every plan includes AI credits, and you can bring your own OpenAI or Anthropic key instead.</p></header>
     <div class="tw"><table class="plans"><thead><tr><th>Plan</th><th>Price a month</th><th>Includes</th></tr></thead><tbody>${paid.map((p) => `<tr><th scope="row">${esc(p.name)}</th><td class="n">${inr(p.priceInr)} <span class="muted">+ GST</span></td><td><ul class="plain">${feat(p).map((f) => `<li>${esc(f)}</li>`).join('')}</ul></td></tr>`).join('')}</tbody></table></div>
-    <p class="cta-line"><a class="btn primary" href="/signup">Start free</a></p>
+    <p class="cta-line"><a class="btn primary" href="__APP__/signup">Start free</a></p>
     <section aria-labelledby="cr"><h2 id="cr">What credits pay for</h2><table><thead><tr><th>Work</th><th class="n">Credits</th></tr></thead><tbody>
       <tr><td>Sorting or reading a message</td><td class="n">${CREDIT_WEIGHTS.classify}</td></tr><tr><td>Drafting a reply or post</td><td class="n">${CREDIT_WEIGHTS.draft}</td></tr>
       <tr><td>A deeper analysis or report</td><td class="n">${CREDIT_WEIGHTS.reason}</td></tr><tr><td>One minute of voice note</td><td class="n">${CREDIT_WEIGHTS.transcribe_minute}</td></tr>
@@ -315,17 +315,16 @@ async function main() {
   assets = {
     css: asset(join(ROOT, 'assets/site.css'), 'site.css'),
     homeJs: asset(join(ROOT, 'assets/home.js'), 'home.js'),
-    engineJs: asset(join(ROOT, 'assets/engine/scrollcraft.js'), 'scrollcraft.js'),
-    engineCss: asset(join(ROOT, 'assets/engine/scrollcraft.css'), 'scrollcraft.css'),
+    siteJs: asset(join(ROOT, 'assets/site.js'), 'site.js'),
   };
   for (const f of readdirSync(join(ROOT, 'assets/fonts'))) copyFileSync(join(ROOT, 'assets/fonts', f), join(OUT, 's/fonts', f));
-  for (const f of ['og.png', 'logo.png', 'favicon.svg', 'LICENSE-scrollcraft.txt']) copyFileSync(join(ROOT, f === 'LICENSE-scrollcraft.txt' ? 'assets/engine' : 'assets', f), join(OUT, 's', f));
+  for (const f of ['og.png', 'logo.png', 'favicon.svg']) copyFileSync(join(ROOT, 'assets', f), join(OUT, 's', f));
 
   const demos = { ta: await runVoiceDemo('ta', 'real_estate_lead'), hi: await runVoiceDemo('hi', 'clinic_appointment'), te: await runVoiceDemo('te', 'order_intake') };
-  const home = renderHome(demos);
-  pages.push({ path: '/', kind: 'home', title: 'Karya: AI automations for Indian businesses', section: '/',
-    description: 'Karya turns customer messages and voice notes in Tamil, Hindi and 20 more Indian languages into replies and CRM records. You approve each one.',
-    body: home.body, ld: [organizationLd(), { '@context': 'https://schema.org', '@type': 'WebSite', name: 'Karya', url: abs('/'), inLanguage: SITE.lang, publisher: { '@id': `${SITE.origin}/#org` } },
+  const home = renderHome(demos, { faq: GENERAL_FAQ.slice(0, 5), industries: INDUSTRIES, contactEmail: SITE.contactEmail, whatsapp: SITE.whatsapp });
+  pages.push({ path: '/', kind: 'home', title: 'Karya: WhatsApp voice notes to CRM, in Indian languages', section: '/',
+    description: 'Karya turns WhatsApp voice notes in Tamil, Hindi, Telugu and 19 more Indian languages into Zoho CRM or HubSpot leads. You approve each one. Start free.',
+    body: home.body, ld: [organizationLd(), faqLd(GENERAL_FAQ.slice(0, 5)), { '@context': 'https://schema.org', '@type': 'WebSite', name: 'Karya', url: abs('/'), inLanguage: SITE.lang, publisher: { '@id': `${SITE.origin}/#org` } },
       { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Karya', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: abs('/'), description: ONE_LINER,
         offers: { '@type': 'AggregateOffer', priceCurrency: 'INR', lowPrice: 0, highPrice: Math.max(...PLANS.map((p) => p.priceInr)), offerCount: PLANS.length } }] });
   llms.unshift(`# Karya\nURL: ${abs('/')}\n\n${ONE_LINER}\n\n${home.text}`);
@@ -337,7 +336,7 @@ async function main() {
   pricingPage(); faqPage(); integrationsPage(); securityPage();
 
   const notFound: Page = { path: '/404', kind: 'error', noindex: true, title: 'Page not found | Karya', description: 'This page does not exist. Find Karya automations, industries, pricing and answers from here.',
-    body: `<article class="page"><header class="page-head"><h1>This page does not exist</h1><p class="lead">The link may be old or mistyped. These pages are a good place to start.</p></header><ul class="catalog"><li><a href="/">Live demo</a><span>Watch a voice note become a CRM lead</span></li><li><a href="/automations">All automations</a><span>${TEMPLATES.length} automations by area</span></li><li><a href="/pricing">Pricing</a><span>Plans in rupees</span></li><li><a href="/faq">Questions</a><span>Common answers</span></li></ul></article>` };
+    body: `<article class="page"><header class="page-head"><h1>This page does not exist</h1><p class="lead">The link may be old or mistyped. These pages are a good place to start.</p></header><ul class="catalog"><li><a href="/">Home</a><span>Watch a voice note become a CRM lead</span></li><li><a href="/automations">All automations</a><span>${TEMPLATES.length} automations by area</span></li><li><a href="/pricing">Pricing</a><span>Plans in rupees</span></li><li><a href="/faq">Questions</a><span>Common answers</span></li></ul></article>` };
 
   for (const p of pages) {
     const file = p.path === '/' ? join(OUT, 'index.html') : join(OUT, p.path, 'index.html');

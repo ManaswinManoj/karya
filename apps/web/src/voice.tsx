@@ -36,7 +36,7 @@ export function RecordApproval({ a, onDone }: { a: any; onDone: () => void }) {
       <div className="stack">
         <div>
           <Label>Voice note{c.from ? <> from <span className="ink2" style={{ textTransform: 'none' }}>{String(c.from)}</span></> : <span style={{ textTransform: 'none', fontWeight: 500 }}> · sent from the app</span>}</Label>
-          {c.audio ? <audio controls preload="none" src={c.audio} style={{ width: '100%' }} aria-label="Play the voice note" /> : <p className="muted" style={{ margin: 0 }}>Transcript received without audio.</p>}
+          {sp.sample ? null : c.audio ? <audio controls preload="none" src={c.audio} style={{ width: '100%' }} aria-label="Play the voice note" /> : <p className="muted" style={{ margin: 0 }}>Transcript received without audio.</p>}
           {sp.note && <p className="muted" style={{ fontSize: '.84rem', marginTop: 6 }}>{sp.note}</p>}
         </div>
         <div><Label>What they said ({sp.languageName})</Label><div className="sunk ap-in" lang={LANG_ATTR[sp.language] ?? undefined}>{sp.native}</div></div>
