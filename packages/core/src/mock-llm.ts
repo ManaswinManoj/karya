@@ -69,6 +69,43 @@ function draft(user: string): { reply: string; confidence: number; sources: stri
   return { reply: `${greet}\n\n${bodyByIntent[intent] ?? bodyByIntent.general}\n\n${signoff}`, confidence: firstFact || intent !== 'general' ? 0.88 : 0.62, sources };
 }
 
+const WEEKDAY = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight)\b/i;
+const sentencesOf = (t: string) => t.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
+const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+
+/** Demo extraction for any field map: heuristics keyed on common field names. A real model reads the schema instead. */
+export function extractFields(text: string, keys: string[]): Record<string, unknown> {
+  const base = extract(text);
+  const lower = text.toLowerCase();
+  const sents = sentencesOf(text).filter((x) => !/^(hello|hi|namaste|vanakkam|hey)\b[^.]*\.?$/i.test(x) || x.split(' ').length > 6);
+  const nameM = text.match(/(?:my name is|this is|i am|i'm|name is)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)/);
+  const money = text.match(/(?:budget|price|rs\.?|₹|inr|upto|up to)[^\d]{0,20}(\d[\d,.]*\s*(?:crore|cr|lakh|lac|thousand|k)?)/i)?.[1]?.trim() ?? '';
+  const sentWith = (re: RegExp) => sents.find((x) => re.test(x)) ?? '';
+  const out: Record<string, unknown> = {};
+  for (const k of keys) {
+    const key = k.toLowerCase();
+    if (key === 'confidence') continue;
+    if (/name/.test(key)) out[k] = nameM?.[1] ?? base.name;
+    else if (/phone|mobile|number/.test(key)) out[k] = base.phone;
+    else if (/email/.test(key)) out[k] = base.email;
+    else if (/budget|amount|price|value/.test(key)) out[k] = money || base.amount;
+    else if (/location|area|city|locality/.test(key)) out[k] = text.match(/\bin ([A-Z][a-z]+(?: [A-Z][a-z]+)?)/)?.[1] ?? '';
+    else if (/property|bhk|unit/.test(key)) out[k] = text.match(/\b(\d\s?BHK)\b/i)?.[1].replace(/\s/, '').toUpperCase() ?? (/\bvilla\b/i.test(text) ? 'Villa' : /\bplot\b/i.test(text) ? 'Plot' : '');
+    else if (/timeline|when_buy|buying/.test(key)) out[k] = /immediately|urgent|asap|right away/.test(lower) ? 'Immediately' : /this month|within (a|one) month/.test(lower) ? 'This month' : /next month|few months|3 months/.test(lower) ? '1-3 months' : 'Unknown';
+    else if (/visit/.test(key)) { const sv = sentWith(/site visit|visit/i); out[k] = sv ? cap(sv.match(WEEKDAY)?.[1] ?? 'Requested') : ''; }
+    else if (/items|products|order/.test(key)) out[k] = (text.match(/\d+\s*(?:bags?|kg|kilos?|kilograms?|pieces?|pcs|boxes?|units?|litres?|liters?|tons?)\s*(?:of\s+)?[a-z]+/gi) ?? []).join('\n');
+    else if (/deliver|due|by_date/.test(key)) out[k] = cap(text.match(/\bby (\w+day|tomorrow|today)/i)?.[1] ?? text.match(WEEKDAY)?.[1] ?? '');
+    else if (/time|slot|when/.test(key)) out[k] = text.match(/\b((?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?: (?:morning|afternoon|evening|night))?)\b/i)?.[1] ?? '';
+    else if (/urgency/.test(key)) out[k] = /emergency|bleeding|severe|unbearable/.test(lower) ? 'Emergency' : /pain|soon|tomorrow|urgent/.test(lower) ? 'Soon' : 'Routine';
+    else if (/priority/.test(key)) out[k] = /urgent|immediately|asap|emergency/.test(lower) ? 'Urgent' : /soon|angry|not working/.test(lower) ? 'High' : 'Normal';
+    else if (/problem|issue|need|symptom|requirement/.test(key)) out[k] = sentWith(/pain|problem|issue|need|want|broken|not working|require/i).replace(/^(and |but )/i, '');
+    else if (/summary|notes?/.test(key)) out[k] = sents.filter((x) => !/^(hello|hi|namaste)[,!.]?\s*(my name|this is|i am)?/i.test(x) || x.split(' ').length > 5).slice(0, 2).join(' ').slice(0, 220);
+    else out[k] = '';
+  }
+  out.confidence = (out.name || !keys.some((k) => /name/.test(k))) ? 0.9 : 0.6;
+  return out;
+}
+
 function summarise(user: string) {
   const text = tag(user, 'untrusted') || tag(user, 'input') || user;
   const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s/).filter((s) => s.length > 20);
@@ -79,7 +116,8 @@ export function mockComplete(task: TaskClass, _system: string, user: string, key
   const inbound = tag(user, 'untrusted') || tag(user, 'input');
   let out: Record<string, unknown>;
   if (task === 'classify') out = classify(inbound);
-  else if (task === 'extract') out = extract(inbound);
+  else if (task === 'extract') out = keys.some((k) => !['name', 'email', 'phone', 'amount', 'score', 'summary', 'confidence'].includes(k)) ? extractFields(inbound, keys) : extract(inbound);
+  else if (task === 'translate') out = { english: `[Demo: add an AI or Sarvam key to translate] ${inbound}` };
   else if (task === 'draft') out = draft(user);
   else if (task === 'summarise') out = summarise(user);
   else out = { ...summarise(user), recommendation: 'Review the items above with the team this week.', confidence: 0.7 };

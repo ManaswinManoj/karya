@@ -1,15 +1,16 @@
 # Karya
 
-One platform that runs **all 51 AI automations** for a small business: replies, leads, follow-ups, invoices, payment reminders, reviews, bookings, reports and more. Karya drafts in the owner's own brand voice from their real facts. The owner approves with one tap, and Karya learns from every edit.
+One platform that runs **52 AI automations** for a small business: replies, leads, follow-ups, invoices, payment reminders, reviews, bookings, reports and more. Karya drafts in the owner's own brand voice from their real facts. The owner approves with one tap, and Karya learns from every edit.
 
 - **Website → web app**: marketing site, signup, a 3-step onboarding (Brand Scan → goal → connect apps → first draft), and the full app.
 - **BYOK + platform credits**: use Karya's AI credits, or save your own Anthropic/OpenAI key and pay the provider directly. Plans, limits and credits are enforced server-side, and the admin console manages tenants.
 - **Connectors + MCP**: 25 apps (OAuth or API key with "where to find it" help), a webhook per automation, an MCP server per workspace (Claude, ChatGPT, Cursor), and an A2A agent card.
+- **Voice Note to CRM** (new, #52): a customer sends a voice note in Tamil, Hindi, Telugu or any of 22 Indian languages. Karya transcribes it in the original language, translates it to English, fills the business's own CRM fields, and saves a lead, deal, ticket, order or appointment after one tap. See "Voice Note to CRM" below.
 - **Safe by design**: a Policy Engine sits in front of every action. Money and deletes always need a human. Discounts above the limit are denied. Runs started by outside content can only reply inside the conversation. Every number in a reply must be grounded in your facts.
 
 ## Run it
 
-Requires **Node 22.18+**. There are no other runtime dependencies: the server uses native TypeScript, `node:sqlite` and `node:http`.
+Requires **Node 22.18+** and **ffmpeg** (for real audio). There are no other runtime dependencies: the server uses native TypeScript, `node:sqlite` and `node:http`.
 
 ```bash
 npm install            # dev only: typescript for typecheck
@@ -28,14 +29,16 @@ With no AI keys set, Karya runs in **demo mode**. A deterministic local model ex
 | `KARYA_DB` | SQLite file path (default `karya.db`) |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | Platform AI keys (used when a workspace has no BYOK key) |
 | `KARYA_ADMIN_EMAIL` | Email that becomes admin on signup |
+| `SARVAM_API_KEY` | Platform key for Indian-language speech (workspaces can connect their own instead) |
+| `KARYA_FILES` | Where voice notes are stored (default `data/files`); deleted after each workspace's retention (default 90 days) |
 | `PORT` | Default 8787 |
 
 ## Test it
 
 ```bash
-npm test               # 34 unit + API tests (policy, harness, engine, all 51 templates end to end, tenant isolation, MCP, SSRF guard…)
+npm test               # 47 unit + API tests (policy, harness, engine, all 51 templates end to end, tenant isolation, MCP, SSRF guard…)
 npm run typecheck      # strict tsc for core, API and web
-npm start & npm run test:e2e   # Playwright journey in Chrome: 16 steps, desktop + mobile, axe-core on 22 screens
+npm start & npm run test:e2e   # Playwright journey in Chrome: 20 steps, desktop + mobile, axe-core on 24 screens
 ```
 
 Screenshots from the last run are in `e2e/screenshots/`, and the accessibility results are in `e2e/results.json`.
@@ -52,10 +55,32 @@ docs              ARCHITECTURE.md, REVIEW.md (UX/CX + security review, test evid
 .claude           project guidance for Claude Code (ECC reviewers + Ponytail rules)
 ```
 
+## Voice Note to CRM
+
+```
+voice note (WhatsApp / call recording / upload / mic / webhook with audioUrl, audioBase64 or transcript)
+  → ffmpeg: any format → 16 kHz mono WAV, split into 25 s chunks
+  → Sarvam Saaras v3: mode=transcribe (original language + script) and mode=translate (English)
+  → extraction with the business's field map (types, choice lists, required fields)
+  → checks: phone numbers and amounts must actually have been said; choices must be the CRM's own options
+  → stage rules (e.g. "timeline is This month → Hot")
+  → approval card: play the audio, read the original and the English, correct any field
+  → save to Zoho CRM / HubSpot / Google Sheets, or POST to any webhook (Zapier, Make, n8n, your API)
+```
+
+- **Field maps.** Each business sets them up on the automation page. There are five presets: real-estate lead, clinic appointment, order intake, sales lead and support ticket. Add any field, map it to your CRM's own field name, and set stage rules.
+- **Inbound sources.**
+  - `POST /api/automations/:id/audio`: raw audio body, for app upload or mic recording.
+  - `POST /hooks/:id`: JSON with `{audioUrl | audioBase64 | transcript, from, id}`.
+- **Cost.** Sarvam charges ₹30 per hour per mode, so about ₹1 a minute for both transcript and translation. Platform users are charged 2 credits per minute; a workspace that connects its own Sarvam key pays nothing extra.
+- **Plans.** Voice notes are included on Growth and above. On Trial they run as test runs.
+- **Demo mode.** With no Sarvam key, the sample voice notes (Tamil, Hindi, Telugu) and any uploaded audio produce realistic demo transcripts, so the whole flow can be shown offline.
+
 ## What's real and what's demo
 
 **Real:**
 - engine, policy, approvals, learning, credits, encryption, tenant isolation;
+- voice notes: audio storage and retention, ffmpeg conversion and chunking, the Sarvam transcribe and translate calls (once a key is set), field maps, record approvals, and the webhook destination;
 - MCP, webhooks, SSRF-guarded web reading;
 - Slack webhook and generic `http.post` adapters;
 - Anthropic and OpenAI calls when keys are set.

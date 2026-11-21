@@ -20,6 +20,21 @@ executeGraph (packages/core/src/engine.ts)  ── deterministic graph, max 200 
    └─ action    Policy Engine decide() → allow | approve | deny → idempotent executeAction
 ```
 
+## Voice Note to CRM (packages/core/src/speech.ts, fieldmap.ts)
+
+Graph: `trigger(voice.note)` → `speech` → `ai_step extract (fieldMap)` → `function apply_field_map` → `approval` → `action crm.upsert_record` → `notify.owner`.
+
+- **`speech` node.** The runner resolves the audio from an uploaded file, a public URL (behind the SSRF guard, 25 MB cap) or base64. It converts it with ffmpeg and splits it into 25 s chunks, because Sarvam REST takes up to 30 s per request. Each chunk gets two calls, `mode=transcribe` and `mode=translate`, with retries on 429 and 5xx. The step records the language, both texts, duration and cost. A transcript can be supplied instead (`provider: text`); it is translated by the LLM gateway when keys exist.
+- **Field map.** Stored per automation. The engine turns it into the extraction schema (keys, types, choice lists). `applyFieldMap` then:
+  - normalises phone numbers to +91 and converts rupee amounts ("85 lakh" → 8500000);
+  - only accepts the CRM's own options for choice fields;
+  - checks that every phone number and amount was actually spoken (in the original or the English);
+  - applies stage rules.
+
+  Problems force human review, even at higher autonomy levels. Values a person types on the approval card are trusted, but are re-cleaned with the same rules.
+- **Taint.** Voice notes count as outside content (`voice.*` sources). The record write is `internal_write`. The only place it can call out is the business's own webhook, which goes through `assertPublicUrl`.
+- **Storage.** Audio is kept in `KARYA_FILES/<workspace>/`, mode 0600, and served only to that workspace. An hourly purge deletes files older than `audioRetentionDays` (default 90), which supports DPDP data minimisation. Transcripts stay in the run log.
+
 ## Harness (packages/core/src/harness.ts)
 
 - **Context compiler.** Layers go in a fixed order: constitution → step spec → brand → examples → memory → knowledge → input. The stable layers come first so the prompt cache hits. Each layer has its own token budget. Untrusted input is wrapped in `<untrusted>` and treated as data.

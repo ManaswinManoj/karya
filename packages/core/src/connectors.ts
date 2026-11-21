@@ -62,6 +62,7 @@ export const PROVIDERS: Provider[] = [
   { id: 'meta', name: 'Meta (Facebook, Instagram, Ads)', category: 'Marketing', auth: 'oauth', tier: 'native', scopes: ['Publish posts', 'Read ad performance', 'Read lead forms'] },
   { id: 'linkedin', name: 'LinkedIn', category: 'Marketing', auth: 'oauth', tier: 'catalogue', scopes: ['Publish posts'] },
   { id: 'firecrawl', name: 'Website reader (Firecrawl)', category: 'Web data', auth: 'api_key', tier: 'native', keyHelp: 'Optional. firecrawl.dev → API keys. Without it, Karya uses its own basic reader' },
+  { id: 'sarvam', name: 'Sarvam AI (Indian speech)', category: 'AI & speech', auth: 'api_key', tier: 'native', keyHelp: 'dashboard.sarvam.ai → API keys. Transcribes and translates voice notes in 22 Indian languages (about ₹1 per minute for both).' },
   { id: 'webhook', name: 'Any app (webhook / REST)', category: 'Universal', auth: 'none', tier: 'universal' },
 ];
 
@@ -73,6 +74,7 @@ export const ACTIONS: Record<string, ActionDef> = {
   'whatsapp.send': { provider: 'whatsapp', sideEffect: 'external_send', label: 'Send a WhatsApp message' },
   'slack.post': { provider: 'slack', sideEffect: 'internal_write', label: 'Post to your team in Slack' },
   'crm.upsert_contact': { provider: 'zoho_crm', sideEffect: 'internal_write', label: 'Create or update the CRM contact' },
+  'crm.upsert_record': { provider: 'zoho_crm', sideEffect: 'internal_write', label: 'Save the record to your CRM' },
   'crm.update_deal': { provider: 'zoho_crm', sideEffect: 'internal_write', label: 'Update the deal' },
   'crm.get_contact': { provider: 'zoho_crm', sideEffect: 'read', label: 'Look up the contact' },
   'kb.search': { provider: 'webhook', sideEffect: 'read', label: 'Search your knowledge base' },
@@ -104,6 +106,21 @@ export async function executeAction(name: string, args: Record<string, any>, ctx
   if (!ctx.demo && name === 'http.post' && /^https:\/\//.test(String(args.url ?? ''))) {
     const r = await safeFetch(String(args.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args.payload ?? args) }, 100_000);
     return { status: r.status };
+  }
+  if (name === 'crm.upsert_record') {
+    const parse = (v: unknown) => { if (typeof v !== 'string') return v ?? {}; try { return JSON.parse(v); } catch { return {}; } };
+    const fields = parse(args.fields) as Record<string, unknown>;
+    const lines = [`${args.object} · ${args.stage}`, ...Object.entries(fields).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `${k}: ${v}`)].join('\n');
+    if (args.webhookUrl) {
+      // The business's own endpoint (Zapier, Make, n8n, their CRM's API): always a real call, through the SSRF guard.
+      const body = { event: 'voice_note.record', object: args.object, stage: args.stage, dedupe_by: args.dedupeBy, fields: parse(args.payload), transcript: { language: args.language, original: args.native, english: args.english } };
+      const r = await safeFetch(String(args.webhookUrl), { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': 'Karya/1.0' }, body: JSON.stringify(body) }, 100_000);
+      ctx.record({ channel: 'webhook', to: new URL(String(args.webhookUrl)).host, body: lines });
+      if (r.status >= 400) throw new Error(`your webhook answered ${r.status}`);
+      return { delivered: true, status: r.status };
+    }
+    ctx.record({ channel: 'crm', to: String(args.to || args.object), body: lines, meta: { action: name, args } });
+    return { ok: true, demo: ctx.demo, recordId: 'rec_' + Math.random().toString(36).slice(2, 10) };
   }
   const channel = name.split('.')[0];
   ctx.record({ channel, to: String(args.to ?? args.channel ?? args.contact ?? ''), body: String(args.body ?? args.text ?? args.reply ?? JSON.stringify(args)), meta: { action: name, args } });

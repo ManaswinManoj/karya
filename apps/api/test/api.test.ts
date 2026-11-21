@@ -59,7 +59,7 @@ test('brand scan from pasted text builds a brand card and a sample reply', async
 
 test('install, run, approve with an edit, then the message is sent once', async () => {
   const tpls = (await A('GET', '/api/templates')).data.templates;
-  assert.equal(tpls.length, 51);
+  assert.equal(tpls.length, 52);
   const t = tpls.find((x: any) => x.pattern === 'respond');
   const inst = await A('POST', '/api/automations', { templateId: t.id });
   autA = inst.data.id;

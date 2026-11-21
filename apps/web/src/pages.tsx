@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api, Link, useApi, useRoute, useT, useToast, Icon, Empty, Loading, ErrorBox, Status, ago, inr } from './lib.tsx';
 import { LEVELS, type Me } from './app.tsx';
+import { VoiceSender, FieldMapEditor } from './voice.tsx';
 
 const Head = ({ title, sub, children }: { title: string; sub?: string; children?: React.ReactNode }) =>
   <div className="page-head"><div><h1>{title}</h1>{sub && <p>{sub}</p>}</div>{children}</div>;
@@ -23,14 +24,14 @@ export function Automations({ onMe }: { onMe: () => void }) {
     <Head title={t('Automations')} sub="Switch on what you need. Each one has its connectors built in." />
     <div className="filters" role="group" aria-label="View">
       <button aria-pressed={!showStore} onClick={() => setTab('mine')}>Yours ({mine?.length ?? 0})</button>
-      <button aria-pressed={showStore} onClick={() => setTab('store')}>{t('Store')} (51)</button>
+      <button aria-pressed={showStore} onClick={() => setTab('store')}>{t('Store')} ({cat?.templates?.length ?? 52})</button>
     </div>
     {!showStore ? (!mine ? <Loading /> : <div className="grid">{mine.map((a) => <Link key={a.id} to={`/app/automations/${a.id}`} className="card tpl" style={{ textDecoration: 'none', color: 'inherit' }}>
       <div className="row between"><span className="chip">{a.category}</span><span className={`chip ${a.status === 'active' ? 'ok' : ''}`}>{a.status === 'active' ? 'On' : 'Paused'}</span></div>
       <h3>{a.name}</h3><p>{a.outcome}</p>
       <div className="muted" style={{ fontSize: '.86rem' }}>{a.runs} runs · {LEVELS[a.autonomy].name}{a.eligibleL2 && a.autonomy < 2 ? ' · ready for auto-send' : ''}</div>
     </Link>)}</div>) : <>
-      <div className="row" style={{ marginBottom: 12 }}><label htmlFor="s" className="sr-only">Search automations</label><input id="s" type="search" placeholder="Search 51 automations: invoice, review, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 460 }} /></div>
+      <div className="row" style={{ marginBottom: 12 }}><label htmlFor="s" className="sr-only">Search automations</label><input id="s" type="search" placeholder="Search 52 automations: invoice, review, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 460 }} /></div>
       <div className="filters" role="group" aria-label="Category">{['All', ...(cat?.categories ?? [])].map((c: string) => <button key={c} className="sm" aria-pressed={filter === c} onClick={() => setFilter(c)}>{c}</button>)}</div>
       {!cat ? <Loading /> : list.length === 0 ? <Empty title="No automation matches that">Try a simpler word, like "email" or "payment".</Empty> :
         <div className="grid">{list.map((x: any) => <div key={x.id} className="card tpl">
@@ -43,7 +44,7 @@ export function Automations({ onMe }: { onMe: () => void }) {
   </>;
 }
 
-const NODE_LABEL: Record<string, string> = { trigger: 'Starts when', ai_step: 'AI step', branch: 'Decides', action: 'Does', approval: 'Asks you', wait: 'Waits', loop: 'Repeats for each', function: 'Calculates', parallel: 'In parallel', subflow: 'Runs' };
+const NODE_LABEL: Record<string, string> = { speech: 'Listens', trigger: 'Starts when', ai_step: 'AI step', branch: 'Decides', action: 'Does', approval: 'Asks you', wait: 'Waits', loop: 'Repeats for each', function: 'Calculates', parallel: 'In parallel', subflow: 'Runs' };
 
 export function AutomationDetail({ id, onMe }: { id: string; onMe: () => void }) {
   const toast = useToast(); const { go } = useRoute();
@@ -77,9 +78,13 @@ export function AutomationDetail({ id, onMe }: { id: string; onMe: () => void })
       <p className="ink2">Start with "Ask first". Auto-send unlocks after 20 approvals with few edits{a.eligibleL2 ? <b> — this one is ready.</b> : ` (${a.approvals}/20 so far).`} A rejection moves it back one step.</p>
       <div className="ladder" role="group" aria-label="Autonomy">{LEVELS.map((l, i) => <button key={i} aria-pressed={a.autonomy === i} onClick={() => setLevel(i)}><b>{l.name}</b><span>{l.sub}</span></button>)}</div>
     </section>
+    {a.pattern === 'voice' && <div className="stack" style={{ marginTop: 16 }}>
+      <VoiceSender automationId={id} provider={a.speechProvider} />
+      <FieldMapEditor key={JSON.stringify(a.fieldMap)} automationId={id} initial={a.fieldMap} presets={a.presets} onSaved={reload} />
+    </div>}
     <div className="grid2" style={{ marginTop: 16 }}>
       <section className="card" aria-labelledby="st"><h2 id="st">What it does</h2>
-        <ol className="timeline">{a.graph.nodes.map((n: any) => <li key={n.id}><span className="mark" aria-hidden /><b>{NODE_LABEL[n.kind] ?? n.kind}</b> <span className="ink2">{n.kind === 'trigger' ? n.source : n.kind === 'action' ? n.action : n.kind === 'ai_step' ? `${n.task}: ${n.instruction ?? ''}` : n.kind === 'wait' ? `${Math.round(n.seconds / 3600)} h` : n.kind === 'branch' ? `on ${n.on}` : n.fn ?? ''}</span></li>)}</ol>
+        <ol className="timeline">{a.graph.nodes.map((n: any) => <li key={n.id}><span className="mark" aria-hidden /><b>{NODE_LABEL[n.kind] ?? n.kind}</b> <span className="ink2">{n.kind === 'trigger' ? n.source : n.kind === 'action' ? n.action : n.kind === 'speech' ? 'transcribes in the spoken language, then translates to English' : n.kind === 'ai_step' ? (n.fieldMap ? 'fills your CRM fields from the English transcript' : `${n.task}: ${n.instruction ?? ''}`) : n.kind === 'wait' ? `${Math.round(n.seconds / 3600)} h` : n.kind === 'branch' ? `on ${n.on}` : n.fn ?? ''}</span></li>)}</ol>
       </section>
       <section className="card" aria-labelledby="tr"><h2 id="tr">Try it safely</h2>
         <p className="ink2">Test runs use sample data and don't count towards your plan. Anything it would send waits in Approvals.</p>
@@ -278,11 +283,11 @@ export function Billing({ onMe }: { onMe: () => void }) {
       <section className="card" aria-labelledby="ru"><h2 id="ru">Runs this month</h2>
         <p><b>{b.runsThisMonth.toLocaleString('en-IN')}</b> of {b.plan.runs.toLocaleString('en-IN')}</p>
         <div className="meter" role="progressbar" aria-valuenow={usedPct} aria-valuemin={0} aria-valuemax={100} aria-label="Runs used"><span style={{ width: usedPct + '%' }} /></div>
-        <p className="muted" style={{ marginTop: 8, fontSize: '.9rem' }}>{b.plan.automations >= 51 ? 'All' : b.plan.automations} automations · {b.plan.users} users</p>
+        <p className="muted" style={{ marginTop: 8, fontSize: '.9rem' }}>{b.plan.automations >= 999 ? 'All' : b.plan.automations} automations · {b.plan.users} users</p>
       </section>
     </div>
     <h2 style={{ marginTop: 24 }}>Plans</h2>
-    <div className="grid">{b.plans.map((p: any) => <div key={p.id} className={`card price ${p.id === b.plan.id ? 'pop' : ''}`}><div className="row between"><h3 style={{ margin: 0 }}>{p.name}</h3>{p.id === b.plan.id && <span className="chip brand">Current</span>}</div><div><span className="amt">{inr(p.priceInr)}</span><span className="muted"> / mo</span></div><ul><li>{p.automations >= 51 ? 'All 51' : p.automations} automations</li><li>{p.runs.toLocaleString('en-IN')} runs</li><li>{p.credits.toLocaleString('en-IN')} credits</li>{p.features.includes('mcp') && <li>MCP for Claude / ChatGPT</li>}{p.features.includes('white_label') && <li>White-label</li>}</ul>{p.id !== b.plan.id && <button onClick={() => change(p.id)}>Switch to {p.name}</button>}</div>)}</div>
+    <div className="grid">{b.plans.map((p: any) => <div key={p.id} className={`card price ${p.id === b.plan.id ? 'pop' : ''}`}><div className="row between"><h3 style={{ margin: 0 }}>{p.name}</h3>{p.id === b.plan.id && <span className="chip brand">Current</span>}</div><div><span className="amt">{inr(p.priceInr)}</span><span className="muted"> / mo</span></div><ul><li>{p.automations >= 999 ? 'All 52' : p.automations} automations</li><li>{p.runs.toLocaleString('en-IN')} runs</li><li>{p.credits.toLocaleString('en-IN')} credits</li>{p.features.includes('mcp') && <li>MCP for Claude / ChatGPT</li>}{p.features.includes('white_label') && <li>White-label</li>}</ul>{p.id !== b.plan.id && <button onClick={() => change(p.id)}>Switch to {p.name}</button>}</div>)}</div>
     <section className="card" style={{ marginTop: 16 }} aria-labelledby="lg"><h2 id="lg">Credit history</h2><div className="table-wrap"><table><thead><tr><th>Change</th><th>Why</th><th>When</th></tr></thead><tbody>{b.ledger.map((l: any, i: number) => <tr key={i}><td style={{ color: l.delta > 0 ? 'var(--ok)' : 'inherit', fontVariantNumeric: 'tabular-nums' }}>{l.delta > 0 ? '+' : ''}{l.delta}</td><td>{l.reason}</td><td>{ago(l.created_at)}</td></tr>)}</tbody></table></div></section>
   </>;
 }

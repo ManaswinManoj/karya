@@ -1,5 +1,6 @@
 // Signed-in app: shell, onboarding, home, approvals.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { RecordApproval } from './voice.tsx';
 import { api, Link, useApi, useRoute, useT, useLang, useToast, Icon, Empty, Loading, ErrorBox, ago } from './lib.tsx';
 
 export type Me = { user: any; workspace: any; credits: number; runsThisMonth: number; limits: any; onboarded: boolean; byok: boolean };
@@ -125,7 +126,7 @@ export function Onboarding({ me, done }: { me: Me; done: () => void }) {
 
     {step === 1 && <section className="stack" aria-labelledby="s2">
       <h1 id="s2">What should Karya take off your plate first?</h1>
-      <p className="ink2">We'll switch on three automations for this. You can add any of the 51 later.</p>
+      <p className="ink2">We'll switch on three automations for this. You can add any of the 52 later.</p>
       <div className="choice" role="group" aria-label="Goal">{GOALS.map((g) => <button key={g.id} aria-pressed={goal.id === g.id} onClick={() => setGoal(g)}><span><b>{g.label}</b><br /><span className="muted" style={{ fontSize: '.88rem', fontWeight: 450 }}>{g.sub}</span></span></button>)}</div>
       <button className="primary" onClick={install} disabled={busy}>{busy && <span className="spinner" aria-hidden />}Switch these on</button>
     </section>}
@@ -161,7 +162,7 @@ export function Home({ me }: { me: Me }) {
     <div className="grid2">
       <section className="card" aria-labelledby="needs"><div className="row between"><h2 id="needs" style={{ margin: 0 }}>Needs you</h2><Link to="/app/approvals">See all</Link></div>
         {!aps ? <Loading /> : aps.length === 0 ? <p className="muted" style={{ marginTop: 12 }}>Nothing waiting. New drafts appear here as messages arrive.</p> :
-          <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0' }}>{aps.slice(0, 4).map((a) => <li key={a.id} className="sunk"><div className="row between"><b>{a.context.automation}</b><Risk r={a.risk} /></div><div className="ink2" style={{ fontSize: '.92rem', marginTop: 4 }}>{a.context.inbound?.slice(0, 120) || a.draft.slice(0, 120)}</div></li>)}</ul>}
+          <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0' }}>{aps.slice(0, 4).map((a) => <li key={a.id} className="sunk"><div className="row between"><b>{a.context.automation}</b><Risk r={a.risk} /></div><div className="ink2" style={{ fontSize: '.92rem', marginTop: 4 }}>{a.context.kind === 'record' && <span className="chip brand" style={{ marginRight: 6 }}>{a.context.speech?.languageName} voice note</span>}{a.context.inbound?.slice(0, 120) || a.draft.slice(0, 120)}</div></li>)}</ul>}
       </section>
       <section className="card" aria-labelledby="autos"><div className="row between"><h2 id="autos" style={{ margin: 0 }}>Your automations</h2><Link to="/app/automations">Store</Link></div>
         {!autos ? <Loading /> : <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0' }}>{autos.slice(0, 5).map((a) => <li key={a.id}><Link to={`/app/automations/${a.id}`} className="row between" style={{ textDecoration: 'none', color: 'inherit' }}><span><b>{a.name}</b><br /><span className="muted" style={{ fontSize: '.88rem' }}>{a.runs} runs · {LEVELS[a.autonomy].name}</span></span><span className={`chip ${a.status === 'active' ? 'ok' : ''}`}>{a.status === 'active' ? 'On' : 'Paused'}</span></Link></li>)}</ul>}
@@ -198,7 +199,7 @@ export function Approvals({ onChange }: { onChange: () => void }) {
     <div className="page-head"><div><h1>{t('Approvals')}</h1><p>Read, tweak if needed, and approve. Urgent ones are on top.</p></div>{low.length > 1 && <button onClick={batch}>{t('Approve all low-risk')} ({low.length})</button>}</div>
     {error && <ErrorBox msg={error} retry={reload} />}
     {loading && !data ? <Loading /> : data!.length === 0 ? <Empty title={t('Nothing waiting')} action={<Link to="/app/automations" className="btn">Run an automation</Link>}>When a message needs a reply, the draft will be here with everything you need to decide.</Empty> :
-      <div className="stack">{data!.map((a) => <ApprovalCard key={a.id} a={a} onDone={refresh} />)}</div>}
+      <div className="stack">{data!.map((a) => a.context.kind === 'record' ? <RecordApproval key={a.id} a={a} onDone={refresh} /> : <ApprovalCard key={a.id} a={a} onDone={refresh} />)}</div>}
   </>;
 }
 

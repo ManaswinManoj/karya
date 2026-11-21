@@ -8,3 +8,5 @@ export * from './connectors.ts';
 export * from './brand.ts';
 export * from './knowledge.ts';
 export * from './templates.ts';
+export * from './speech.ts';
+export * from './fieldmap.ts';

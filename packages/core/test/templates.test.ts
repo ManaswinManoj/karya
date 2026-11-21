@@ -4,11 +4,11 @@ import { TEMPLATES, CATEGORIES, executeGraph, newRunState, runAiStep, ACTIONS, P
 
 const brand: BrandProfile = { businessName: 'Acme', voice: 'Warm', language: 'english', signoff: 'Team Acme', banned: [], rules: [], facts: [], examples: [] };
 
-test('there are 51 templates, numbered 1..51, in the 8 categories', () => {
-  assert.equal(TEMPLATES.length, 51);
-  assert.deepEqual(TEMPLATES.map((t) => t.num), Array.from({ length: 51 }, (_, i) => i + 1));
+test('there are 52 templates, numbered 1..52, in the 8 categories', () => {
+  assert.equal(TEMPLATES.length, 52);
+  assert.deepEqual(TEMPLATES.map((t) => t.num), Array.from({ length: 52 }, (_, i) => i + 1));
   for (const t of TEMPLATES) assert.ok(CATEGORIES.includes(t.category), t.id);
-  assert.equal(new Set(TEMPLATES.map((t) => t.id)).size, 51);
+  assert.equal(new Set(TEMPLATES.map((t) => t.id)).size, 52);
 });
 
 test('every template uses known actions and providers', () => {

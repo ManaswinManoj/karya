@@ -1,18 +1,22 @@
 {
   "steps": [
-    "Landing page shows hero, 51 automations and 4 plans",
+    "Landing page shows hero, 52 automations and 4 plans",
     "Signup shows a clear error, then creates the account",
     "Brand Scan builds a Brand Card and a sample reply in the owner's voice",
     "Goal picks 3 automations; Gmail connects in one click",
     "First draft lands in Approvals with inbound, draft and consequence",
     "Owner edits the draft, ticks Remember, approves; toast confirms",
     "Home shows value strip; Ask Your Business answers from their facts",
-    "Store lists all 51, filters and searches; trial limit explains Upgrade",
+    "Store lists all 52, filters and searches; trial limit explains Upgrade",
     "Detail shows autonomy ladder (guarded), test run opens the run story",
     "API-key connect explains where to find it, validates, stores masked",
     "Brand Brain edits save as a new version with history",
     "Knowledge add + search works",
     "Activity, Insights, Billing, Settings (BYOK validation), Admin all render",
+    "Voice Note to CRM: switch on, tailor the CRM field map (add a choice field), save",
+    "Real audio file uploads; run story shows it was heard and translated",
+    "Tamil voice note \u2192 approval with audio, Tamil + English, CRM fields; owner corrects budget and saves",
+    "CRM record saved with the corrected budget and the new custom field",
     "Hindi toggle translates navigation",
     "Mobile: bottom tab bar, cards stack, horizontal overflow = False",
     "Sign out; protected pages redirect to sign in"
@@ -30,7 +34,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_rDiWQB1Pf4DO"
+          "#h-ap_vNTcVjS8AoYn"
         ]
       }
     ],
@@ -87,6 +91,18 @@
     "billing": [],
     "settings": [],
     "admin": [],
+    "voice-setup": [],
+    "voice-approval": [
+      {
+        "id": "heading-order",
+        "impact": "moderate",
+        "help": "Heading levels should only increase by one",
+        "nodes": 1,
+        "target": [
+          "#h-ap_yZol7wgXi1v6"
+        ]
+      }
+    ],
     "landing-mobile": [],
     "home-mobile": [],
     "approvals-mobile": [
@@ -96,7 +112,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_rOzOBEQ3-oKH"
+          "#h-ap_tRaYlEPqtsTK"
         ]
       }
     ]

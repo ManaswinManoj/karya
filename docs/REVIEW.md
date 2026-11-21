@@ -14,6 +14,34 @@ The review was run with the ECC reviewer checklists (security-review, typescript
 | Mobile horizontal overflow | none |
 | JavaScript exceptions | none (the 7 console entries are the intentional 4xx responses from negative tests) |
 
+## Voice Note to CRM: added and tested
+
+- **Core tests (7):**
+  - phone and lakh/crore normalisation;
+  - grounding: invented numbers and amounts are flagged, and a stray "2" from "2BHK" doesn't count as hearing "2 crore";
+  - choice limits, field-map validation and CRM field names;
+  - script detection for 10 scripts;
+  - ffmpeg conversion of 8 kHz phone audio to 16 kHz;
+  - 25 s chunking with valid WAV headers;
+  - Tamil, Hindi and Telugu notes running end to end, each with the right preset.
+- **API tests (7):**
+  - upload, then approval with audio, original and English text;
+  - a correction is validated, then saved;
+  - the audio plays only inside the owner's workspace;
+  - webhook with a transcript, and webhook with base64 audio (raw audio is not left in the run);
+  - a webhook destination on a private address is refused by the SSRF guard, and nothing is sent;
+  - plan gate;
+  - cross-tenant upload refused;
+  - retention purge.
+- **Browser journey (4 new steps):**
+  - upgrade, switch on, and add a custom choice field;
+  - upload a real WAV;
+  - review a Tamil note on desktop and mobile, correct the budget, save;
+  - verify the saved record.
+  - axe found 0 serious issues on the two new screens.
+- **Bug the journey caught:** an optional choice field the customer never mentioned was flagged as a problem, which pushed every note into "Check". Now an unheard optional choice is left blank, and only required fields are flagged.
+- **Not verified here:** live calls to Sarvam. The sandbox can't reach external APIs, so the adapter follows Sarvam's documented `/speech-to-text` API (saaras:v3, `mode`). Run one real note after adding a key, and benchmark accuracy on the client's own WhatsApp and phone audio before promising it.
+
 ## Bugs the testing found, now fixed
 
 1. **Learning picked up a "P.S." as the new sign-off.** An owner added a P.S. line, ticked "Remember", and every later reply signed off with the P.S. Now a sign-off is learned only when the old one is *replaced* and the new line reads like a sign-off. Regression test added.

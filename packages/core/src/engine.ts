@@ -4,6 +4,8 @@ import type { Graph, GraphNode, RunState, PolicyContext, StepLog } from './types
 import { ACTIONS } from './connectors.ts';
 import { decide } from './policy.ts';
 import type { StepResult } from './harness.ts';
+import { transcribeAudio, type SpeechResult } from './speech.ts';
+import { applyFieldMap, crmPayload, defaultFieldMap, schemaPrompt, type FieldMap } from './fieldmap.ts';
 
 export interface EngineDeps {
   runAi: (node: GraphNode, inputText: string, state: RunState) => Promise<StepResult>;
@@ -12,9 +14,18 @@ export interface EngineDeps {
   policy: Omit<PolicyContext, 'tainted' | 'approvedByHuman' | 'threadParticipants'>;
   save: (state: RunState) => void;
   now: () => number;
+  /** Speech-to-text for 'speech' nodes. Defaults to the transcript in the input, or demo audio. */
+  speech?: (node: GraphNode, state: RunState) => Promise<SpeechResult>;
 }
 
-const UNTRUSTED_SOURCES = /^(email|whatsapp|web|document|form|review|webhook|call|chat)/;
+const defaultSpeech = (_n: GraphNode, s: RunState) => transcribeAudio(null, {
+  demoSample: String(s.input.demoSample ?? 'ta'),
+  given: s.input.transcript ? { transcript: String(s.input.transcript), language: s.input.language as string | undefined, english: s.input.english as string | undefined } : undefined,
+});
+
+const fieldMapOf = (s: RunState, preset?: string): FieldMap => (s.vars.__fieldMap ??= defaultFieldMap(preset)) as FieldMap;
+
+const UNTRUSTED_SOURCES = /^(email|whatsapp|web|document|form|review|webhook|call|chat|voice)/;
 const MAX_NODES_PER_RUN = 200;
 
 export const get = (state: RunState, path?: string): any =>
@@ -32,6 +43,14 @@ export const FUNCTIONS: Record<string, (s: RunState) => unknown> = {
   overdue_only: (s) => ((s.input.invoices as any[]) ?? []).filter((i) => Number(i.daysOverdue ?? 0) > 0),
   route_queue: (s) => ({ queue: ({ refund: 'billing', complaint: 'priority', invoice: 'billing' } as Record<string, string>)[String((s.vars.classify as any)?.intent)] ?? 'general' }),
   score_band: (s) => { const n = Number((s.vars.extract as any)?.score ?? 0); return n >= 70 ? 'hot' : n >= 40 ? 'warm' : 'cold'; },
+  // Clean the extracted values with the business's field map, check them against what was said, pick the stage.
+  apply_field_map: (s) => {
+    const map = fieldMapOf(s);
+    const sp = s.vars.speech as SpeechResult | undefined;
+    const applied = applyFieldMap(map, (s.vars.extract as Record<string, unknown>) ?? {}, `${sp?.native ?? ''} ${sp?.english ?? ''}`);
+    if (applied.issues.length || applied.missing.length) s.vars.__forceReview = true;
+    return { ...applied, payload: crmPayload(map, applied.fields), webhookUrl: applied.destination.type === 'webhook' ? applied.destination.url : '' };
+  },
 };
 
 const log = (state: RunState, node: GraphNode, status: StepLog['status'], note: string, extra: Partial<StepLog> = {}) =>
@@ -83,8 +102,19 @@ async function step(node: GraphNode, state: RunState, deps: EngineDeps, byId: Ma
       log(state, node, 'ok', `Worked out ${node.writes ?? node.id}`);
       return next;
     }
+    case 'speech': {
+      const r = await (deps.speech ?? defaultSpeech)(node, state);
+      state.vars[node.writes ?? 'speech'] = r;
+      state.costUsd += r.costInr / 85;
+      const dur = r.durationSec ? ` (${Math.floor(r.durationSec / 60)}:${String(r.durationSec % 60).padStart(2, '0')})` : '';
+      log(state, node, 'ok', `${r.provider === 'text' ? `Read a ${r.languageName} transcript` : `Heard ${r.languageName}${dur}`} and translated it to English${r.provider === 'demo' ? ' · demo audio' : r.provider === 'sarvam' ? ' · Sarvam' : ''}`, { model: r.provider === 'sarvam' ? 'saaras' : r.provider });
+      return next;
+    }
     case 'ai_step': {
-      const res = await deps.runAi(node, inputText(state), state);
+      let run = node;
+      if (node.fieldMap) { const m = fieldMapOf(state, node.fieldMap); run = { ...node, output: [...m.fields.map((f) => f.key), 'confidence'], instruction: schemaPrompt(m) }; }
+      const text = node.inputFrom ? String(get(state, node.inputFrom) ?? '') : inputText(state);
+      const res = await deps.runAi(run, text, state);
       state.costUsd += res.costUsd;
       state.vars[node.writes ?? node.id] = res.output;
       if (res.needsReview) state.vars.__forceReview = true;

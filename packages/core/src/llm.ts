@@ -20,6 +20,7 @@ export const DEFAULT_ROUTING: Record<TaskClass, string[]> = {
   classify: ['claude-haiku-5-5', 'gpt-6-luna'],
   extract: ['claude-haiku-5-5', 'gpt-6-luna'],
   summarise: ['claude-haiku-5-5', 'gpt-6-luna'],
+  translate: ['claude-haiku-5-5', 'gpt-6-luna'],
   draft: ['claude-sonnet-5-5', 'gpt-6-sol'],
   reason: ['claude-opus-5-5', 'claude-sonnet-5-5'],
 };

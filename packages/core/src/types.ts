@@ -2,9 +2,9 @@
 
 export type NodeKind =
   | 'trigger' | 'action' | 'function' | 'ai_step' | 'branch'
-  | 'parallel' | 'wait' | 'approval' | 'loop' | 'subflow';
+  | 'parallel' | 'wait' | 'approval' | 'loop' | 'subflow' | 'speech';
 
-export type TaskClass = 'classify' | 'extract' | 'draft' | 'reason' | 'summarise';
+export type TaskClass = 'classify' | 'extract' | 'draft' | 'reason' | 'summarise' | 'translate';
 
 export type SideEffect = 'read' | 'internal_write' | 'external_send' | 'money' | 'delete';
 
@@ -27,6 +27,8 @@ export interface GraphNode {
   maxTurns?: number;
   budgetUsd?: number;
   output?: string[];                   // required keys of the JSON output
+  inputFrom?: string;                  // state path to read the step's input from (default: the trigger's text)
+  fieldMap?: string;                   // extraction driven by the business's field map (value = default preset)
   checks?: ('grounding' | 'brand' | 'policy')[];
   writes?: string;                     // state key to store output under
   // branch

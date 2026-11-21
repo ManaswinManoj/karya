@@ -6,10 +6,11 @@ import { timingSafeEqual } from 'node:crypto';
 import { openDb, now, type DB } from './db.ts';
 import { id, token, sha256, hashPassword, checkPassword, seal } from './crypto.ts';
 import {
-  startRun, decideApproval, getBrand, saveBrand, balance, ledgerAdd, audit, insights, keysFor, startWorker, kick, runsThisMonth, DEFAULT_BRAND,
+  startRun, decideApproval, saveAudio, readAudio, audioMimeOk, fieldMapFor, MAX_AUDIO_BYTES, getBrand, saveBrand, balance, ledgerAdd, audit, insights, keysFor, startWorker, kick, runsThisMonth, DEFAULT_BRAND,
 } from './runner.ts';
 import { handleMcp } from './mcp.ts';
 import {
+  PRESETS, validateFieldMap, LANGUAGES,
   TEMPLATES, templateById, CATEGORIES, PROVIDERS, PLANS, planById, brandFromText, chunk, search, fetchPage, runAiStep, DEFAULT_ROUTING, MODELS,
 } from '../../../packages/core/src/index.ts';
 
@@ -240,7 +241,9 @@ route('GET', '/api/automations/:id', 'user', (c) => {
   const a = c.db.prepare('SELECT * FROM automations WHERE id = ? AND workspace_id = ?').get(c.params.id, c.ws!) as any;
   if (!a) throw new HttpError(404, 'automation not found');
   const t = templateById(a.template_id)!;
-  return { ...automationView(c.db, a), webhookSecret: a.webhook_secret, sample: t.sample, graph: t.graph, pattern: t.pattern,
+  const voice = t.pattern === 'voice' ? { fieldMap: fieldMapFor(a), presets: Object.entries(PRESETS).map(([id, p]) => ({ id, label: p.label, map: p.map })), languages: LANGUAGES,
+    speechProvider: c.db.prepare("SELECT 1 FROM connections WHERE workspace_id = ? AND provider = 'sarvam' AND secret_enc IS NOT NULL").get(c.ws!) ? 'sarvam (your key)' : process.env.SARVAM_API_KEY ? 'sarvam (platform)' : 'demo' } : {};
+  return { ...automationView(c.db, a), ...voice, webhookSecret: a.webhook_secret, sample: t.sample, graph: t.graph, pattern: t.pattern,
     recentRuns: c.db.prepare('SELECT id, status, cost_usd, credits, test, created_at FROM runs WHERE automation_id = ? AND workspace_id = ? ORDER BY created_at DESC LIMIT 20').all(a.id, c.ws!) };
 });
 
@@ -255,7 +258,13 @@ route('PATCH', '/api/automations/:id', 'user', (c) => {
     if (lvl >= 2 && !view.eligibleL2 && !c.body.override) throw new HttpError(409, `auto-send unlocks after 20 approved runs with under 10% edits (now ${a.approvals} approved). Turn it on anyway with override.`);
     c.db.prepare('UPDATE automations SET autonomy = ? WHERE id = ?').run(lvl, a.id);
   }
-  audit(c.db, c.ws!, c.user.id, 'automation.updated', c.body);
+  if (c.body.fieldMap !== undefined) {
+    let fm;
+    try { fm = validateFieldMap(c.body.fieldMap); } catch (e: any) { throw new HttpError(400, e.message); }
+    const settings = { ...JSON.parse(a.settings || '{}'), fieldMap: fm };
+    c.db.prepare('UPDATE automations SET settings = ? WHERE id = ?').run(JSON.stringify(settings), a.id);
+  }
+  audit(c.db, c.ws!, c.user.id, 'automation.updated', { ...c.body, fieldMap: c.body.fieldMap ? '(updated)' : undefined });
   return automationView(c.db, c.db.prepare('SELECT * FROM automations WHERE id = ?').get(a.id));
 });
 
@@ -298,7 +307,16 @@ route('GET', '/api/outbox', 'user', (c) => c.db.prepare('SELECT channel, to_addr
 // ---------- approvals ----------
 route('GET', '/api/approvals', 'user', (c) => (c.db.prepare(`SELECT id, run_id, automation_id, node_id, draft, reason, risk, context, status, created_at FROM approvals WHERE workspace_id = ? AND status = ? ORDER BY CASE risk WHEN 'high' THEN 0 WHEN 'check' THEN 1 ELSE 2 END, created_at`).all(c.ws!, String(c.query.get('status') ?? 'pending')) as any[]).map((a) => ({ ...a, context: JSON.parse(a.context) })));
 
-route('POST', '/api/approvals/:id/approve', 'user', (c) => decideApproval(c.db, c.ws!, c.params.id, { approve: true, text: typeof c.body.text === 'string' ? c.body.text.slice(0, 20000) : undefined, remember: !!c.body.remember }, c.user.id));
+route('POST', '/api/approvals/:id/approve', 'user', (c) => decideApproval(c.db, c.ws!, c.params.id, { approve: true, text: typeof c.body.text === 'string' ? c.body.text.slice(0, 20000) : undefined, remember: !!c.body.remember, fields: c.body.fields && typeof c.body.fields === 'object' ? c.body.fields : undefined }, c.user.id));
+
+// ---------- voice notes ----------
+route('GET', '/api/audio/:id', 'user', (c) => {
+  const f = readAudio(c.db, c.ws!, c.params.id);
+  if (!f) throw new HttpError(404, 'audio not found');
+  c.res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': f.mime === 'application/octet-stream' ? 'audio/ogg' : f.mime, 'content-length': f.data.length, 'cache-control': 'private, max-age=3600' });
+  c.res.end(f.data);
+  return RAW;
+});
 route('POST', '/api/approvals/:id/reject', 'user', (c) => decideApproval(c.db, c.ws!, c.params.id, { approve: false, reason: typeof c.body.reason === 'string' ? c.body.reason.slice(0, 500) : undefined }, c.user.id));
 route('POST', '/api/approvals/batch-approve', 'user', (c) => {
   const ids: string[] = Array.isArray(c.body.ids) ? c.body.ids.slice(0, 100) : [];
@@ -446,8 +464,31 @@ route('GET', '/a2a/:ws/agent-card.json', 'none', (c) => {
 // ---------- server ----------
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin',
-  'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
 };
+
+const RAW = Symbol('raw response already sent');
+
+// Raw audio upload (not JSON): signed-in owner sends a voice note from the app or a phone recording.
+async function uploadAudio(db: DB, req: IncomingMessage, automationId: string, q: URLSearchParams) {
+  const s = sessionUser(db, req);
+  if (!s) throw new HttpError(401, 'please sign in');
+  if (!allow(`ws:${s.ws}`, 600)) throw new HttpError(429, 'too many requests');
+  const mime = String(req.headers['content-type'] ?? '');
+  if (!audioMimeOk(mime)) throw new HttpError(415, 'send an audio file (OGG, MP3, M4A, WAV, WebM, AMR or FLAC)');
+  const a = db.prepare('SELECT * FROM automations WHERE id = ? AND workspace_id = ?').get(automationId, s.ws) as any;
+  if (!a) throw new HttpError(404, 'automation not found');
+  if (templateById(a.template_id)?.pattern !== 'voice') throw new HttpError(400, 'this automation does not take voice notes');
+  let size = 0; const parts: Buffer[] = [];
+  for await (const ch of req) { size += ch.length; if (size > MAX_AUDIO_BYTES) throw new HttpError(413, 'audio is larger than 25 MB'); parts.push(ch as Buffer); }
+  const audioId = saveAudio(db, s.ws, Buffer.concat(parts), mime, 'upload');
+  const w = db.prepare('SELECT plan FROM workspaces WHERE id = ?').get(s.ws) as any;
+  const test = !planById(w.plan).features.includes('transcription');
+  const input: Record<string, unknown> = { id: audioId, audioId, from: (q.get('from') ?? '').slice(0, 120), channel: 'upload' };
+  if (q.get('demo')) input.demoSample = q.get('demo')!.slice(0, 4);
+  audit(db, s.ws, s.user.id, 'voice.uploaded', { automation: a.id, bytes: size });
+  return { runId: startRun(db, s.ws, a.id, input, { test }), audioId, test };
+}
 
 async function readBody(req: IncomingMessage): Promise<any> {
   let size = 0; const parts: Buffer[] = [];
@@ -472,6 +513,8 @@ export function makeServer(db: DB) {
     const url = new URL(req.url ?? '/', 'http://local');
     const send = (status: number, data: unknown) => { res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': 'application/json' }); res.end(JSON.stringify(data)); };
     try {
+      const up = req.method === 'POST' && url.pathname.match(/^\/api\/automations\/([^/]+)\/audio$/);
+      if (up) return send(200, await uploadAudio(db, req, decodeURIComponent(up[1]), url.searchParams));
       if (url.pathname.startsWith('/mcp/')) return await handleMcp(db, req, res, url.pathname.split('/')[2], await readBody(req));
       const m = match(req.method ?? 'GET', url.pathname);
       if (!m) {
@@ -489,7 +532,8 @@ export function makeServer(db: DB) {
         c.user = s.user; c.ws = s.ws;
         if (!allow(`ws:${s.ws}`, 600)) throw new HttpError(429, 'too many requests');
       }
-      send(200, await m.r.h(c));
+      const out = await m.r.h(c);
+      if (out !== RAW) send(200, out);
     } catch (e: any) {
       const status = e.status ?? 500;
       if (status === 500) console.error(e);

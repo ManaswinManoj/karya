@@ -50,7 +50,7 @@ with sync_playwright() as p:
     page.goto(BASE + "/")
     expect(page.get_by_role("heading", level=1)).to_contain_text("answering itself")
     expect(page.locator(".price")).to_have_count(4)
-    shot(page, "01-landing-desktop"); axe(page, "landing"); step("Landing page shows hero, 51 automations and 4 plans")
+    shot(page, "01-landing-desktop"); axe(page, "landing"); step("Landing page shows hero, 52 automations and 4 plans")
 
     # ---------- signup validation ----------
     page.get_by_role("link", name="Start free").first.click()
@@ -113,8 +113,8 @@ with sync_playwright() as p:
 
     # ---------- automations store and detail ----------
     nav(page, "Automations")
-    page.get_by_role("button", name="Store (51)").click()
-    expect(page.locator(".tpl")).to_have_count(51)
+    page.get_by_role("button", name="Store (52)").click()
+    expect(page.locator(".tpl")).to_have_count(52)
     page.get_by_role("button", name="Finance & orders").click()
     shot(page, "09-store-finance"); axe(page, "store")
     page.get_by_role("button", name="All", exact=True).click()
@@ -123,7 +123,7 @@ with sync_playwright() as p:
     page.get_by_label("Search automations").fill("")
     page.get_by_role("button", name="Switch on Lead Qualification").click()
     expect(page.locator(".toast").last).to_contain_text("Upgrade", timeout=5000)
-    step("Store lists all 51, filters and searches; trial limit explains Upgrade")
+    step("Store lists all 52, filters and searches; trial limit explains Upgrade")
     page.get_by_role("button", name="Yours (3)").click()
     page.locator(".tpl").filter(has_text="Email Responder").click()
     expect(page.get_by_role("heading", name="How much should it do on its own?")).to_be_visible()
@@ -180,6 +180,59 @@ with sync_playwright() as p:
     nav(page, "Admin"); expect(page.get_by_role("heading", name="Tenants")).to_be_visible(); shot(page, "19-admin"); axe(page, "admin")
     step("Activity, Insights, Billing, Settings (BYOK validation), Admin all render")
 
+    # ---------- Voice Note to CRM ----------
+    import wave, struct
+    wav_path = os.path.join(OUT, "_voice-note.wav")
+    with wave.open(wav_path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(b"".join(struct.pack("<h", int(3000 * __import__("math").sin(i / 8))) for i in range(16000 * 2)))
+    nav(page, "Billing")
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".price").filter(has_text="Growth").get_by_role("button", name="Switch to Growth").click()
+    expect(page.locator(".toast").last).to_contain_text("Plan updated")
+    nav(page, "Automations")
+    page.get_by_role("button", name="Store (52)").click()
+    page.get_by_label("Search automations").fill("voice")
+    page.get_by_role("button", name="Switch on Voice Note to CRM").click()
+    expect(page.get_by_role("heading", name="Send a voice note")).to_be_visible()
+    expect(page.get_by_role("heading", name="What goes into your CRM")).to_be_visible()
+    # Business tailors the map: add a field, change a stage rule
+    page.get_by_role("button", name="+ Add a field").click()
+    page.locator("input[id^=fl-]").last.fill("Loan needed")
+    page.locator("select[id^=ft-]").last.select_option("enum")
+    page.locator("input[id^=fo-]").last.fill("Yes, No")
+    page.get_by_role("button", name="Save CRM fields").click()
+    expect(page.locator(".toast").last).to_contain_text("CRM fields saved")
+    shot(page, "25-voice-setup"); axe(page, "voice-setup")
+    step("Voice Note to CRM: switch on, tailor the CRM field map (add a choice field), save")
+    page.locator("input[type=file]").set_input_files(wav_path)
+    page.wait_for_url("**/app/activity/*", timeout=8000)
+    expect(page.get_by_text("and translated it to English")).to_be_visible(timeout=8000)
+    shot(page, "26-voice-run")
+    step("Real audio file uploads; run story shows it was heard and translated")
+    page.go_back(); page.wait_for_load_state("networkidle")
+    page.get_by_role("button", name="Tamil · property enquiry").click()
+    page.wait_for_url("**/app/activity/*", timeout=8000)
+    nav(page, "Approvals")
+    card = page.locator("article.ap").filter(has_text="Tamil").filter(has_text="Karthik").first
+    expect(card).to_be_visible(timeout=8000)
+    expect(card.locator("audio")).to_have_count(1)
+    expect(card.locator("[lang=ta]")).to_contain_text("கார்த்திக்")
+    expect(card).to_contain_text("Approve will: Save a lead to Zoho CRM (stage: Hot)")
+    expect(card.get_by_label("Phone")).to_have_value("+919840012345")
+    shot(page, "27-voice-approval"); axe(page, "voice-approval")
+    card.get_by_label("Budget (₹)").fill("90 lakh")
+    card.get_by_label("Loan needed").select_option("Yes")
+    card.get_by_role("button", name="Approve and save").click()
+    expect(page.locator(".toast").last).to_contain_text("Saved to Zoho CRM")
+    step("Tamil voice note → approval with audio, Tamil + English, CRM fields; owner corrects budget and saves")
+    nav(page, "Activity")
+    page.locator("table tbody tr").filter(has_text="Voice Note to CRM").filter(has_text="Done").first.get_by_role("link").click()
+    expect(page.locator(".ap-draft").filter(has_text="budget: 9000000")).to_be_visible()
+    expect(page.locator(".ap-draft").filter(has_text="loan_needed: Yes")).to_be_visible()
+    shot(page, "28-voice-saved")
+    step("CRM record saved with the corrected budget and the new custom field")
+
     # ---------- language ----------
     page.get_by_role("button", name="हिन्दी में देखें").click()
     expect(page.locator("aside.side")).to_contain_text("मंज़ूरी")
@@ -195,6 +248,9 @@ with sync_playwright() as p:
     mp.goto(BASE + "/app"); expect(mp.locator("nav.tabbar")).to_be_visible(); shot(mp, "22-home-mobile"); axe(mp, "home-mobile")
     mp.locator("nav.tabbar").get_by_role("link", name="Approvals").click(); mp.wait_for_load_state("networkidle"); shot(mp, "23-approvals-mobile"); axe(mp, "approvals-mobile")
     mp.locator("nav.tabbar").get_by_role("link", name="More").click(); shot(mp, "24-more-mobile")
+    mp.locator("nav.tabbar").get_by_role("link", name="Approvals").click(); mp.wait_for_load_state("networkidle")
+    vcard = mp.locator("article.ap").filter(has_text="voice note").first
+    if vcard.count(): vcard.scroll_into_view_if_needed(); vcard.screenshot(path=f"{OUT}/29-voice-approval-mobile.png")
     overflow = mp.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
     results["mobile_horizontal_overflow"] = overflow
     step(f"Mobile: bottom tab bar, cards stack, horizontal overflow = {overflow}")

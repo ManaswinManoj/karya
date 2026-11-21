@@ -13,7 +13,7 @@ export function Landing() {
     <main id="main">
       <section className="hero">
         <div>
-          <div className="kicker">51 AI automations · one place · your voice</div>
+          <div className="kicker">52 AI automations · one place · your voice</div>
           <h1>Your business, answering itself. <em>You just approve.</em></h1>
           <p className="lede">Karya reads your email, WhatsApp, reviews and leads, drafts the reply in your brand's voice from your real facts, and waits for your one tap. As you approve, it learns, until it can handle the routine on its own.</p>
           <div className="row" style={{ marginTop: 20 }}>
@@ -45,7 +45,7 @@ export function Landing() {
       </div></section>
 
       <section className="section" id="automations">
-        <h2>All 51 automations, ready to switch on</h2>
+        <h2>All 52 automations, ready to switch on</h2>
         <p className="ink2">Grouped by the job they do. Each one comes with its connectors built in.</p>
         <div className="stack" style={{ marginTop: 16 }}>
           {(data?.categories ?? []).map((c: any) => (
@@ -75,7 +75,7 @@ export function Landing() {
               <div className="row between"><h3 style={{ margin: 0 }}>{p.name}</h3>{p.id === 'growth' && <span className="chip brand">Most popular</span>}</div>
               <div><span className="amt">{inr(p.priceInr)}</span> <span className="muted">/ month + GST</span></div>
               <ul>
-                <li>{p.automations >= 51 ? 'All 51' : p.automations} automations</li>
+                <li>{p.automations >= 999 ? 'All 52' : p.automations} automations</li>
                 <li>{p.runs.toLocaleString('en-IN')} runs a month</li>
                 <li>{p.credits.toLocaleString('en-IN')} AI credits</li>
                 <li>{p.users} {p.users === 1 ? 'user' : 'users'}</li>

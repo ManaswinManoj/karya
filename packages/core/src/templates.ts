@@ -11,7 +11,7 @@ export interface Template {
   graph: Graph;
 }
 
-type Pattern = 'respond' | 'capture' | 'remind' | 'monitor' | 'document' | 'report' | 'schedule' | 'transcribe' | 'publish' | 'campaign';
+type Pattern = 'respond' | 'capture' | 'remind' | 'monitor' | 'document' | 'report' | 'schedule' | 'transcribe' | 'publish' | 'campaign' | 'voice';
 
 const SEND: Record<string, { action: string; to: string }> = {
   email: { action: 'email.reply', to: '{{input.from}}' },
@@ -24,7 +24,7 @@ const SEND: Record<string, { action: string; to: string }> = {
 const ai = (id: string, task: GraphNode['task'], output: string[], next: string, instruction: string, extra: Partial<GraphNode> = {}): GraphNode =>
   ({ id, kind: 'ai_step', task, output, writes: id, next, instruction, ...extra });
 
-function build(p: Pattern, o: { channel?: string; instruction?: string; action?: string; days?: number }): Graph {
+function build(p: Pattern, o: { channel?: string; instruction?: string; action?: string; days?: number; preset?: string }): Graph {
   const ch = o.channel ?? 'email';
   switch (p) {
     case 'respond': return { start: 'in', nodes: [
@@ -84,6 +84,18 @@ function build(p: Pattern, o: { channel?: string; instruction?: string; action?:
       { id: 'save', kind: 'action', action: o.action ?? 'crm.update_deal', inputs: { note: '{{vars.sum.summary}}' }, next: 'tell' },
       { id: 'tell', kind: 'action', action: 'notify.owner', inputs: { text: 'Notes saved: {{vars.sum.summary}}' } },
     ] };
+    // Voice note in any Indian language -> original transcript + English -> fields from the business's map -> CRM.
+    case 'voice': return { start: 'in', nodes: [
+      { id: 'in', kind: 'trigger', source: 'voice.note', next: 'hear' },
+      { id: 'hear', kind: 'speech', writes: 'speech', next: 'extract' },
+      { id: 'extract', kind: 'ai_step', task: 'extract', fieldMap: o.preset ?? 'sales_lead', inputFrom: 'vars.speech.english', output: ['confidence'], writes: 'extract', next: 'map' },
+      { id: 'map', kind: 'function', fn: 'apply_field_map', writes: 'crm', next: 'gate' },
+      { id: 'gate', kind: 'approval', draftFrom: 'vars.crm.text', next: 'save' },
+      { id: 'save', kind: 'action', action: 'crm.upsert_record', idempotency: '{{input.id}}:record', next: 'tell', inputs: {
+        object: '{{vars.crm.object}}', stage: '{{vars.crm.stage}}', fields: '{{vars.crm.fields}}', payload: '{{vars.crm.payload}}', dedupeBy: '{{vars.crm.dedupeBy}}',
+        webhookUrl: '{{vars.crm.webhookUrl}}', to: '{{vars.crm.fields.phone}}', language: '{{vars.speech.language}}', native: '{{vars.speech.native}}', english: '{{vars.speech.english}}' } },
+      { id: 'tell', kind: 'action', action: 'notify.owner', inputs: { text: 'New {{vars.crm.object}} from a {{vars.speech.languageName}} voice note: {{vars.crm.fields.name}} · {{vars.crm.stage}}' } },
+    ] };
     case 'publish': return { start: 'in', nodes: [
       { id: 'in', kind: 'trigger', source: 'content.new', next: 'draft' },
       ai('draft', 'draft', ['reply', 'confidence'], 'gate', o.instruction ?? 'Turn this into a short social post in the brand voice.', { checks: ['brand', 'grounding'] }),
@@ -103,7 +115,7 @@ function build(p: Pattern, o: { channel?: string; instruction?: string; action?:
 const EMAIL_SAMPLE = { id: 'sample-1', from: 'anil.mehta@example.in', text: 'Hi, this is Anil Mehta. Is the 2BHK in Baner still available? What is the price?' };
 const S = (n: string) => ({ key: 'tone', label: `How should ${n} sound?`, default: 'Use my brand voice' });
 
-type Row = [num: number, id: string, name: string, cat: Category, pattern: Pattern, wave: 1 | 2 | 3 | 4, providers: string[], outcome: string, opts?: { channel?: string; instruction?: string; action?: string; days?: number; sample?: Record<string, unknown> }];
+type Row = [num: number, id: string, name: string, cat: Category, pattern: Pattern, wave: 1 | 2 | 3 | 4, providers: string[], outcome: string, opts?: { channel?: string; instruction?: string; action?: string; days?: number; sample?: Record<string, unknown>; preset?: string }];
 
 const ROWS: Row[] = [
   [1, 'lead-qualification', 'Lead Qualification', 'Sales & CRM', 'capture', 1, ['zoho_crm', 'meta'], 'Score every new lead and tell you which ones are hot', { channel: 'form', sample: { text: 'Name: Priya Shah, priya@shahco.in, 9876543210. Budget Rs 50,000. Need this week, urgent.' } }],
@@ -156,6 +168,7 @@ const ROWS: Row[] = [
   [47, 'backup', 'Backup Automation', 'Platform', 'report', 4, ['gdrive'], 'Back up your CRM and sheets every night', { sample: { text: 'Nightly backup: 3 sources, 12,400 records, all succeeded.' } }],
   [48, 'system-health', 'System Health Monitor', 'Platform', 'monitor', 4, ['webhook'], 'Alert you when a connection or site breaks', { sample: { previous: 'Website up, 200 OK', current: 'Website down, 503' } }],
   [49, 'orchestrator', 'Workflow Orchestrator', 'Platform', 'report', 4, ['webhook'], 'Chain automations together into one process', { sample: { text: 'Chain: Lead Qualification → Follow-Up → Proposal Generator ran 14 times this week.' } }],
+  [52, 'voice-to-crm', 'Voice Note to CRM', 'Sales & CRM', 'voice', 1, ['sarvam', 'whatsapp', 'zoho_crm', 'webhook'], 'Voice notes in Tamil, Hindi or any Indian language become English records in your CRM', { preset: 'real_estate_lead', sample: { id: 'vn-sample', from: '+919840012345', channel: 'whatsapp', demoSample: 'ta' } }],
   [51, 'email-campaigns', 'Email Campaigns', 'Marketing', 'campaign', 2, ['gmail'], 'Newsletters and offers to opted-in customers, with unsubscribe built in', { sample: { id: 'c-1', subscribers: ['meera@customer.in', 'ravi@traders.in'], text: 'November offer: free check-up with every cleaning booked this month.' } }],
 ];
 
