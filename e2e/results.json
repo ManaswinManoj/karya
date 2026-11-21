@@ -1,6 +1,7 @@
 {
   "steps": [
-    "Homepage hero: headline, Start free, and a finished sample approval card on first paint",
+    "Homepage: shared outcome, Start free, and the job gallery opens on 'Get paid on time' with a real sample",
+    "Picking a job switches the sample and points every Start free at that job",
     "Demo plays once in view: Tamil note \u2192 English \u2192 CRM fields \u2192 checks \u2192 waiting for approval",
     "Language tabs load the Hindi clinic voice note",
     "Public pages (automations hub, voice-notes pillar, pricing, industry) pass axe",
@@ -8,10 +9,11 @@
     "Homepage email carries into the signup form",
     "Signup shows a clear error, then creates the account",
     "Brand Scan builds a Brand Card and a sample reply in the owner's voice",
-    "Goal picks 3 automations; Gmail connects in one click",
+    "Job picks 3 automations; Preview apps say Preview and offer 'Notify me', never a fake Connect",
     "First draft lands in Approvals with inbound, draft and consequence",
     "Owner edits the draft, ticks Remember, approves; toast confirms",
     "Home shows value strip; Ask Your Business answers from their facts",
+    "Store mirrors the website's 8 jobs; owner words like 'khata' find Payment Reminders",
     "Store lists all 52, filters and searches; trial limit explains Upgrade",
     "Detail shows autonomy ladder (guarded), test run opens the run story",
     "API-key connect explains where to find it, validates, stores masked",
@@ -28,7 +30,7 @@
     "Mobile: bottom tab bar, cards stack, horizontal overflow = False",
     "Sign-out lands on the website with a 'signed out' notice",
     "Deep link survives sign-in: /app/approvals \u2192 sign in \u2192 back to /app/approvals",
-    "New owner picks 'voice notes \u2192 CRM' + Real estate in onboarding; first Tamil note becomes a lead to approve",
+    "Voice pillar \u2192 Start free carries the intent: onboarding names Voice Note to CRM, ticks it, and the first Tamil note becomes a lead to approve",
     "Owner upgrades, creates an invite link; teammate joins on mobile and sees the same approvals"
   ],
   "axe": {
@@ -48,22 +50,12 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_X-DHg_c7zUSr"
+          "#h-ap_sKONUOOW2b3M"
         ]
       }
     ],
     "home": [],
-    "store": [
-      {
-        "id": "heading-order",
-        "impact": "moderate",
-        "help": "Heading levels should only increase by one",
-        "nodes": 1,
-        "target": [
-          ".card.tpl:nth-child(1) > h3"
-        ]
-      }
-    ],
+    "store": [],
     "automation-detail": [
       {
         "id": "empty-table-header",
@@ -113,7 +105,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_zO3ITG519zWE"
+          "#h-ap_nj_Ul4_UlqPj"
         ]
       }
     ],
@@ -126,7 +118,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_zO3ITG519zWE"
+          "#h-ap_nj_Ul4_UlqPj"
         ]
       }
     ],

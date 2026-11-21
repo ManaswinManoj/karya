@@ -34,7 +34,7 @@ setCrmFetch(async (input: any, init: any = {}) => {
   const url = String(input), method = init.method ?? 'GET', body = init.body ? String(init.body) : '';
   zohoCalls.push({ method, url, body });
   const json = (status: number, j?: unknown) => new Response(j === undefined ? null : JSON.stringify(j), { status, headers: { 'content-type': 'application/json' } });
-  if (url === 'https://accounts.zoho.in/oauth/v2/token') return json(200, { access_token: 'at', refresh_token: 'rt', api_domain: 'https://www.zohoapis.in', expires_in: 3600 });
+  if (url === 'https://accounts.zoho.in/oauth/v2/token') return json(200, { access_token: 'at-plaintext-access', refresh_token: 'rt-plaintext-refresh', api_domain: 'https://www.zohoapis.in', expires_in: 3600 });
   if (url.includes('/settings/fields')) return json(200, { fields: [
     { api_name: 'Last_Name', field_label: 'Last Name', data_type: 'text', system_mandatory: true }, { api_name: 'Company', field_label: 'Company', data_type: 'text', system_mandatory: true },
     { api_name: 'Mobile', field_label: 'Mobile', data_type: 'phone' }, { api_name: 'City', field_label: 'City', data_type: 'text' },
@@ -62,7 +62,7 @@ test('Zoho sign-in: start redirects to Zoho with a one-time state; callback stor
   assert.match(decodeURIComponent(again.location), /expired/, 'a sign-in link works only once');
   const row = db.prepare("SELECT secret_enc, demo, label FROM connections WHERE provider = 'zoho_crm'").get() as any;
   assert.equal(row.demo, 0); assert.equal(row.label, 'Zoho CRM (in)');
-  assert.ok(!row.secret_enc.includes('rt'), 'tokens are encrypted at rest');
+  assert.ok(!row.secret_enc.includes('plaintext'), 'tokens are encrypted at rest');
   const bad = await A('GET', `/api/oauth/zoho_crm/callback?code=x&state=forged`);
   assert.match(decodeURIComponent(bad.location), /expired/);
 });

@@ -1,8 +1,8 @@
 // Homepage: a marketing page that proves itself. The hero shows a finished approval card (complete without
 // JavaScript); the demo section plays real engine output on labelled samples once it is in view (home.js).
-import { TEMPLATES, CATEGORIES, PLANS, LANGUAGES, type VoiceDemo } from '../../packages/core/src/index.ts';
-import { CATEGORY_INTRO } from './content.ts';
-import { esc, faqHtml } from './render.ts';
+import { TEMPLATES, PLANS, LANGUAGES, type VoiceDemo, type Template, type TemplateDemo, type Job } from '../../packages/core/src/index.ts';
+import { esc, faqHtml, abs } from './render.ts';
+import { sampleCard, signupUrl } from './gallery.ts';
 
 const inr = (n: number) => '₹' + n.toLocaleString('en-IN');
 const SAMPLES: Record<string, { who: string; channel: string; subject: string; crm: string }> = {
@@ -69,47 +69,46 @@ export function surfaceInner(key: string, d: CD) {
     </div>`;
 }
 
-const FEATURED = ['follow-up', 'payment-reminders', 'invoice-automation', 'review-manager', 'appointment-scheduler', 'report-generator'];
+export interface GalleryItem { job: Job; t: Template; d: TemplateDemo; siblings: Template[] }
 
-/** The finished approval card for the hero: complete on first paint, with no JavaScript. */
-function heroCard(d: CD) {
-  const pick = ['name', 'phone', 'location', 'property_type', 'budget'];
-  const fields = pick.map((k) => d.fields.find((f) => f.key === k)).filter(Boolean) as CD['fields'];
-  const lines = d.sentences.slice(1, 3);
-  return `<figure class="hero-card" aria-labelledby="hc-cap">
-    <div class="hc-top"><span class="hc-chip">${esc(SAMPLES.ta.channel)} · ${esc(d.langName)} · ${mmss(d.secs)}</span><span class="sample-tag">Sample</span></div>
-    <p class="hc-from">From <b>${esc(SAMPLES.ta.who)}</b> · ${esc(SAMPLES.ta.subject)}</p>
-    <ol class="hc-lines">${lines.map((x) => `<li><span class="native" lang="ta">${esc(x.native)}</span><span class="english" lang="en">${esc(x.english)}</span></li>`).join('')}</ol>
-    <p class="hc-label">New ${esc(d.object)} for ${esc(SAMPLES.ta.crm)}</p>
-    <dl class="hc-fields">${fields.map((f) => `<div><dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd></div>`).join('')}<div><dt>Stage</dt><dd class="hc-stage">${esc(d.stage)}</dd></div></dl>
-    <div class="hc-actions" aria-hidden="true"><span class="hc-btn go">Approve and save</span><span class="hc-btn">Edit</span></div>
-    <figcaption id="hc-cap">What you see in Karya when a voice note arrives. Nothing is saved until you tap Approve.</figcaption>
-  </figure>`;
-}
-
-export function renderHome(demos: Record<'ta' | 'hi' | 'te', VoiceDemo>, opts: { faq: { q: string; a: string }[]; industries: { slug: string; name: string; who: string }[]; contactEmail: string; whatsapp: string }) {
+export function renderHome(demos: Record<'ta' | 'hi' | 'te', VoiceDemo>, gallery: GalleryItem[], opts: { faq: { q: string; a: string }[]; industries: { slug: string; name: string; who: string }[]; contactEmail: string; whatsapp: string; liveApps: string[] }) {
   const data = Object.fromEntries(Object.entries(demos).map(([k, v]) => [k, clientData(v)])) as Record<string, CD>;
   const paid = PLANS.filter((p) => ['starter', 'growth', 'pro'].includes(p.id));
-  const featured = FEATURED.map((id) => TEMPLATES.find((t) => t.id === id)!).filter(Boolean);
+  const first = gallery[0];
   const tabs = (['ta', 'hi', 'te'] as const).map((k, i) => `<button type="button" role="tab" id="tab-${k}" aria-controls="demo-panel" aria-selected="${i === 0}" data-sample="${k}"><b>${esc(data[k].langName)}</b><span>${esc(SAMPLES[k].subject)}</span></button>`).join('');
   const contact = [opts.whatsapp && `<a class="btn" href="https://wa.me/${esc(opts.whatsapp)}" rel="noopener">Chat on WhatsApp</a>`, opts.contactEmail && `<a class="btn" href="mailto:${esc(opts.contactEmail)}">Email us</a>`].filter(Boolean).join(' ');
-  const body = `<section class="hero" aria-labelledby="hero-h">
+  const jobTabs = gallery.map((g, i) => `<a role="tab" id="tab-job-${g.job.slug}" href="#job-${g.job.slug}" aria-controls="job-${g.job.slug}" aria-selected="${i === 0}" data-job="${g.job.slug}"><b>${esc(g.job.label)}</b><span>${esc(g.job.sub)}</span></a>`).join('');
+  const panels = gallery.map((g, i) => `<section role="tabpanel" id="job-${g.job.slug}" aria-labelledby="tab-job-${g.job.slug}" tabindex="0" class="job-panel${i === 0 ? ' on' : ''}" data-job="${g.job.slug}">
+      <h3 class="panel-job"><a href="/automations/${g.job.slug}">${esc(g.job.label)}</a> <span class="muted">${g.job.ids.length} automation${g.job.ids.length === 1 ? '' : 's'}</span></h3>
+      ${sampleCard(g.t, g.d, { job: g.job, src: 'home', siblings: g.siblings, headingLevel: 4 })}
+    </section>`).join('');
+  const body = `<section class="hero hero-stacked" aria-labelledby="hero-h">
   <div class="hero-copy">
-    <p class="eyebrow"><span class="long">For Indian clinics, brokers, wholesalers and sales teams</span><span class="short">For Indian businesses on WhatsApp</span></p>
-    <h1 id="hero-h">Turn WhatsApp voice notes into CRM leads, in any Indian language.</h1>
-    <p class="hero-sub">A customer speaks in Tamil, Hindi or Telugu. Karya writes it down, translates it and fills your Zoho CRM or HubSpot fields. You check it and tap Approve. Nothing is saved or sent without you.</p>
-    <div class="hero-cta"><a class="btn primary big" href="__APP__/signup">Start free, no card needed</a><a class="btn big" href="#demo">See a 30-second example</a></div>
-    <p class="hero-meta">${PLANS[0].credits} free credits · Zoho CRM and HubSpot · Plans from ${inr(paid[0].priceInr)} a month + GST</p>
+    <h1 id="hero-h">Karya does the daily work of your business. You just approve.</h1>
+    <p class="hero-sub"><span class="long">${TEMPLATES.length} ready-made AI automations for Indian small businesses: payment reminders, invoices, lead follow-ups, customer replies, reviews and more. Each one drafts the work and waits for your one tap. Nothing is sent without you.</span><span class="short">${TEMPLATES.length} ready-made automations for Indian small businesses. Nothing is sent without your tap.</span></p>
+    <div class="hero-cta" data-guest><a class="btn primary big" data-intent-cta href="${signupUrl({ job: first.job.slug, src: 'home' })}">Start free, no card needed</a><a class="btn big" href="/automations">See all ${TEMPLATES.length} automations</a></div>
+    <div class="hero-cta" data-member hidden><a class="btn primary big" href="__APP__/app">Open Karya</a><a class="btn big" href="__APP__/app/automations?tab=store">Browse the Store</a></div>
+    <p class="hero-meta">${PLANS[0].credits} free credits · Plans from ${inr(paid[0].priceInr)} a month + GST · Use your own AI key if you like</p>
   </div>
-  ${heroCard(data.ta)}
+</section>
+
+<section class="gallery" aria-labelledby="g-h">
+  <div class="wrap">
+    <h2 id="g-h">Pick a job. See Karya do it.</h2>
+    <p class="muted g-sub">Each sample is real output from Karya on labelled sample data. Nothing here is a mock-up.</p>
+    <div class="gallery-grid">
+      <div class="job-tabs" role="tablist" aria-label="Jobs Karya does" aria-orientation="vertical">${jobTabs}</div>
+      <div class="job-panels">${panels}</div>
+    </div>
+  </div>
 </section>
 
 <section class="band how" aria-labelledby="how-h">
   <div class="wrap">
     <h2 id="how-h">How it works</h2>
     <ol class="how-steps">
-      <li><b>Connect WhatsApp, email and your CRM</b><span>Sign in to Zoho CRM or HubSpot once. Karya reads your own fields and stages.</span></li>
-      <li><b>Karya prepares the record or the reply</b><span>Voice notes are transcribed in the original language, translated, and mapped to your fields. Replies are drafted in your brand voice from your facts.</span></li>
+      <li><b>Pick the jobs and connect your apps</b><span>Switch on the automations you need. Connect Zoho CRM, HubSpot or Slack in one click, or start with sample data.</span></li>
+      <li><b>Karya drafts the work</b><span>Reminders, replies, records and reports, written in your brand voice from your own facts. It never makes up prices or dates.</span></li>
       <li><b>You approve with one tap</b><span>Edit anything first. Karya learns from your edits, and routine work can run on its own only when you decide.</span></li>
     </ol>
   </div>
@@ -118,13 +117,20 @@ export function renderHome(demos: Record<'ta' | 'hi' | 'te', VoiceDemo>, opts: {
 <section class="band demo" id="demo" aria-labelledby="demo-h">
   <div class="wrap">
     <div class="demo-head">
-      <div><h2 id="demo-h">Watch one voice note become a lead</h2>
-      <p class="muted">Real output from Karya's engine on three sample voice notes. The English is next to every line.</p></div>
+      <div><h2 id="demo-h">Customers send voice notes? Karya turns them into CRM leads.</h2>
+      <p class="muted">A WhatsApp voice note in Tamil, Hindi, Telugu or 19 more Indian languages becomes an English record in Zoho CRM or HubSpot. Real output from Karya's engine on three samples. <a href="/voice-notes-to-crm">How voice notes to CRM works</a></p></div>
       <div class="demo-controls" hidden><button type="button" class="ctl" data-play>Play the example</button></div>
     </div>
     <div class="demo-tabs" role="tablist" aria-label="Sample voice notes">${tabs}</div>
     <div class="surface" id="demo-panel" role="tabpanel" aria-labelledby="tab-ta" data-surface data-sample="ta">${surfaceInner('ta', data.ta)}</div>
     <p class="status" aria-live="polite" data-status></p>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="ind-h">
+  <div class="wrap">
+    <h2 id="ind-h">Ready-made for your kind of business</h2>
+    <ul class="tiles">${opts.industries.map((i) => `<li><a href="/industries/${i.slug}"><b>${esc(i.name)}</b><span>${esc(i.who)}</span></a></li>`).join('')}</ul>
   </div>
 </section>
 
@@ -134,7 +140,7 @@ export function renderHome(demos: Record<'ta' | 'hi' | 'te', VoiceDemo>, opts: {
     <p class="muted">Karya is built for owners who can't afford a wrong message to a customer.</p>
     <p><a href="/security">How Karya keeps your data and customers safe</a></p></div>
     <ul class="points">
-      <li><b>Approval first</b><span>Every reply and record waits for your tap until you choose otherwise.</span></li>
+      <li><b>Approval first</b><span>Every reminder, reply and record waits for your tap until you choose otherwise.</span></li>
       <li><b>Hard limits</b><span>Payments, refunds and deletions always need a person. Discounts above your limit are blocked.</span></li>
       <li><b>A log of everything</b><span>See what came in, what Karya did and who approved it.</span></li>
       <li><b>Your own AI key, if you want</b><span>Use Karya's credits, or connect your own Anthropic or OpenAI key.</span></li>
@@ -142,19 +148,10 @@ export function renderHome(demos: Record<'ta' | 'hi' | 'te', VoiceDemo>, opts: {
   </div>
 </section>
 
-<section class="band" aria-labelledby="ind-h">
+<section class="band" aria-labelledby="int-h">
   <div class="wrap">
-    <h2 id="ind-h">Made for how your business gets enquiries</h2>
-    <ul class="tiles">${opts.industries.map((i) => `<li><a href="/industries/${i.slug}"><b>${esc(i.name)}</b><span>${esc(i.who)}</span></a></li>`).join('')}</ul>
-  </div>
-</section>
-
-<section class="band" aria-labelledby="more-h">
-  <div class="wrap">
-    <h2 id="more-h">More than voice notes</h2>
-    <p class="muted">${TEMPLATES.length} automations, each with the same approve-first flow.</p>
-    <ul class="tiles small">${featured.map((t) => `<li><a href="/automations/${t.id}"><b>${esc(t.name)}</b><span>${esc(t.outcome)}</span></a></li>`).join('')}</ul>
-    <p class="more-link"><a href="/automations">See all ${TEMPLATES.length} automations</a></p>
+    <h2 id="int-h">Works with the apps you use</h2>
+    <p class="muted">Live today: ${esc(opts.liveApps.join(', '))}. WhatsApp Business, Gmail, Tally, Zoho Books, Razorpay and more are in Preview: set them up and test with sample data now. <a href="/integrations">See every integration</a></p>
   </div>
 </section>
 
@@ -166,15 +163,13 @@ export function renderHome(demos: Record<'ta' | 'hi' | 'te', VoiceDemo>, opts: {
     <p class="more-link"><a href="/pricing">Compare plans and credit costs</a></p>
   </div>
 </section>
-
 ${contact ? `<section class="band new" aria-labelledby="new-h">
   <div class="wrap narrow">
     <h2 id="new-h">Karya is new</h2>
-    <p>We are setting up our first businesses personally. You will talk to the people who build Karya, and we will help you connect your CRM and tune your first automations.</p>
+    <p>We are setting up our first businesses personally. You will talk to the people who build Karya, and we will help you connect your apps and tune your first automations.</p>
     <p class="hero-cta">${contact}</p>
   </div>
 </section>` : ''}
-
 <section class="band" aria-labelledby="faq-h">
   <div class="wrap narrow">${faqHtml(opts.faq, 'Questions owners ask', 'faq-h').replace('<section class="faq" aria-labelledby="faq-h">', '<div class="faq">').replace(/<\/section>$/, '</div>')}
   <p class="more-link"><a href="/faq">All questions</a></p></div>
@@ -182,16 +177,15 @@ ${contact ? `<section class="band new" aria-labelledby="new-h">
 
 <section class="band close" id="start" aria-labelledby="start-h">
   <div class="wrap narrow">
-    <h2 id="start-h">Run your first voice note today</h2>
+    <h2 id="start-h">Take the first job off your plate today</h2>
     <form class="first-run" action="__APP__/signup" method="get">
       <label for="start-email">Your email</label>
-      <div class="first-run-row"><input id="start-email" name="email" type="email" autocomplete="email" inputmode="email" required placeholder="you@yourbusiness.in"><button type="submit">Start free</button></div>
-      <p class="muted">${PLANS[0].credits} credits to start, no card. Sample voice notes in Tamil, Hindi and Telugu are ready on your first screen.</p>
+      <div class="first-run-row"><input id="start-email" name="email" type="email" autocomplete="email" inputmode="email" required placeholder="you@yourbusiness.in"><input type="hidden" name="job" value="${first.job.slug}" data-intent-job><input type="hidden" name="src" value="home"><button type="submit">Start free</button></div>
+      <p class="muted">${PLANS[0].credits} credits to start, no card. A sample of the job you pick is ready on your first screen.</p>
     </form>
   </div>
 </section>
 ${(['ta', 'hi', 'te'] as const).map((k) => `<template id="surface-${k}" data-who="${esc(SAMPLES[k].who)}" data-lang="${esc(data[k].langName)}">${surfaceInner(k, data[k])}</template>`).join('')}`;
-  const d = data.ta;
-  const text = `Turn WhatsApp voice notes into CRM leads, in any Indian language. Sample Tamil voice note from Karthik:\n${d.sentences.map((s, i) => `${i + 1}. ${s.native} / ${s.english}`).join('\n')}\nRecord: ${d.fields.map((f) => `${f.label}: ${f.value}`).join('; ')}; Stage: ${d.stage}.\n\nKarya runs ${TEMPLATES.length} automations. ${CATEGORIES.map((c) => `${c}: ${CATEGORY_INTRO[c]}`).join(' ')}`;
+  const text = `Karya does the daily work of your business. You just approve. ${TEMPLATES.length} ready-made AI automations for Indian small businesses.\n\nJobs:\n${gallery.map((g) => `- ${g.job.label} (${abs(`/automations/${g.job.slug}`)}): ${g.job.ids.length} automations. Sample, ${g.t.name}: came in "${g.d.input}"`).join('\n')}\n\nVoice notes: a Tamil voice note from Karthik becomes a Zoho CRM lead: ${data.ta.fields.map((f) => `${f.label}: ${f.value}`).join('; ')}; Stage: ${data.ta.stage}.`;
   return { body, text, data };
 }

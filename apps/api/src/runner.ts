@@ -136,7 +136,7 @@ function riskOf(state: RunState): { risk: 'low' | 'check' | 'high'; why: string 
   }
   const c = state.vars.classify as any;
   if (c?.priority === 'high' || c?.sentiment === 'negative') return { risk: 'high', why: `${c.intent ?? 'message'} marked ${c.priority === 'high' ? 'urgent' : 'negative'}` };
-  if (state.vars.__forceReview) return { risk: 'check', why: 'quality checks were not fully confident' };
+  if (state.vars.__forceReview) return { risk: 'check', why: 'please check the details before approving' };
   if (c?.intent && c.intent !== 'general') return { risk: 'check', why: `asks about ${c.intent}` };
   return { risk: 'low', why: 'routine' };
 }
@@ -241,7 +241,7 @@ export async function processRun(db: DB, runId: string): Promise<void> {
         speech: sp && { language: sp.language, languageName: sp.languageName, native: sp.native, english: sp.english, provider: sp.provider, durationSec: sp.durationSec, note: sp.note, sample: !!sp.sample },
         fields: fm.fields.map((f) => ({ key: f.key, label: f.label, type: f.type, options: f.options, required: f.required, value: crm.fields[f.key] ?? '', issue: crm.issues.find((i: any) => i.field === f.key)?.problem ?? (crm.missing.includes(f.key) ? 'not mentioned' : undefined) })),
       } : {};
-      const ctx = { inbound: String(s.input.text ?? s.input.transcript ?? '').slice(0, 2000), from: s.input.from ?? s.input.reviewer ?? s.input.to ?? '', sources: s.vars.__sources ?? [], rules: brand.rules.slice(0, 3), consequence: consequence(tpl.graph, node, s), why, automation: a.name, channel: tpl.graph.nodes[0].source?.split('.')[0], editable: node.kind === 'approval', ...record, ...(crm && fm ? { consequence: `Save a ${crm.object} to ${destinationLabel(fm)} (stage: ${crm.stage})`, inbound: sp?.english ?? '' } : {}) };
+      const ctx = { inbound: String(s.input.text ?? s.input.transcript ?? '').slice(0, 2000), from: s.input.from ?? s.input.reviewer ?? s.input.to ?? '', sources: s.vars.__sources ?? [], rules: brand.rules.slice(0, 3), consequence: consequence(tpl.graph, node, s), why, automation: a.name, sample: !!s.input.__sample || !!sp?.sample, channel: tpl.graph.nodes[0].source?.split('.')[0], editable: node.kind === 'approval', ...record, ...(crm && fm ? { consequence: `Save a ${crm.object} to ${destinationLabel(fm)} (stage: ${crm.stage})`, inbound: sp?.english ?? '' } : {}) };
       db.prepare('INSERT INTO approvals (id, workspace_id, run_id, automation_id, node_id, draft, reason, risk, context, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(apId, ws, runId, a.id, node.id, draft, reason, risk, JSON.stringify(ctx), now());
       return apId;

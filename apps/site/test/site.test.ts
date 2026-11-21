@@ -33,7 +33,7 @@ test('the audit really catches problems (broken site fixture)', () => {
 
 test('every page is server-rendered with real content (AEO/GEO: crawlers without JavaScript see it)', () => {
   const home = readFileSync(join(DIST, 'index.html'), 'utf8');
-  for (const s of ['<h1 id="hero-h">Turn WhatsApp voice notes into CRM leads', 'class="hero-card"', 'கார்த்திக்', 'Hello, my name is Karthik.', '+91 98400 12345', '₹85,00,000', 'How it works', 'See all 52 automations', 'Start free, no card needed']) assert.ok(home.includes(s), `home is missing ${s}`);
+  for (const s of ['<h1 id="hero-h">Karya does the daily work of your business. You just approve.</h1>', 'role="tabpanel" id="job-get-paid"', 'Get paid on time', 'A gentle reminder that invoice INV-1042 for ₹18,500', 'கார்த்திக்', 'Hello, my name is Karthik.', '+91 98400 12345', '₹85,00,000', 'How it works', 'See all 52 automations', 'Start free, no card needed']) assert.ok(home.includes(s), `home is missing ${s}`);
   const llms = readFileSync(join(DIST, 'llms.txt'), 'utf8');
   assert.match(llms, /^# Karya\n\n> /);
   assert.equal((llms.match(/^- \[/gm) ?? []).length >= 60, true);
@@ -49,4 +49,25 @@ test('no invented numbers: every rupee price on the pricing page comes from the 
   const allowed = new Set([...PLANS.map((p) => p.priceInr), 500]);
   for (const n of shown) assert.ok(allowed.has(n), `₹${n} on the pricing page is not a real price`);
   assert.ok(!/aggregateRating|ratingValue/.test(html));
+});
+
+test('every one of the 8 jobs has a hub page, and every automation page links up to its job', async () => {
+  const { JOBS, TEMPLATES } = await import('../../../packages/core/src/index.ts');
+  for (const j of JOBS) {
+    const html = readFileSync(join(DIST, 'automations', j.slug, 'index.html'), 'utf8');
+    assert.ok(html.includes(`<h1>${j.label}</h1>`), j.slug);
+    for (const id of j.ids) if (id !== 'voice-to-crm') assert.ok(readFileSync(join(DIST, 'automations', id, 'index.html'), 'utf8').includes(`href="/automations/${j.slug}"`), `${id} → ${j.slug}`);
+  }
+  assert.ok(!TEMPLATES.some((t) => JOBS.some((j) => j.slug === t.id)), 'no automation id equals a job slug');
+  const pr = readFileSync(join(DIST, 'automations/payment-reminders/index.html'), 'utf8');
+  assert.match(pr, /khata or udhaar dues/);
+  assert.match(pr, /<title>Payment reminder automation on WhatsApp \| Karya<\/title>/);
+});
+
+test('every Start free link carries the visitor\'s intent', () => {
+  const inv = readFileSync(join(DIST, 'automations/invoice-automation/index.html'), 'utf8');
+  const head = inv.match(/<header class="site-head">[\s\S]*?<\/header>/)![0];
+  assert.match(head, /href="__APP__\/signup\?automation=invoice-automation&amp;job=get-paid|href="__APP__\/signup\?automation=invoice-automation&job=get-paid/);
+  const ind = readFileSync(join(DIST, 'industries/clinics/index.html'), 'utf8');
+  assert.match(ind, /signup\?automation=appointment-scheduler&(amp;)?job=replies&(amp;)?industry=clinics|signup\?industry=clinics&(amp;)?automation=appointment-scheduler/);
 });

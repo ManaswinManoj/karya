@@ -12,3 +12,4 @@ export * from './speech.ts';
 export * from './fieldmap.ts';
 export * from './crm.ts';
 export * from './demo.ts';
+export * from './jobs.ts';

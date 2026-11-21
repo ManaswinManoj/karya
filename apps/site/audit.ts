@@ -4,6 +4,7 @@
 // Run: node --no-warnings apps/site/audit.ts   (exits non-zero on any critical or warning issue)
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { JOBS, TEMPLATES } from '../../packages/core/src/index.ts';
 
 export type Severity = 'critical' | 'warning' | 'info';
 export interface Issue { page: string; type: string; severity: Severity; detail: string }
@@ -108,6 +109,54 @@ export function auditSite(dist: string): { issues: Issue[]; pages: string[] } {
     if (FILLER.test(p.visible)) add(p.path, 'filler_word', 'warning', p.visible.match(FILLER)![0]);
     if (SCROLL_CUE.test(p.visible)) add(p.path, 'scroll_cue', 'warning', 'remove scroll cues');
   }
+  // Catalogue checks (SEO/GEO plan): the homepage gallery, job hubs and copy floor.
+  const home = pages.find((p) => p.path === '/');
+  if (home) {
+    const panels = home.html.match(/role="tabpanel" id="job-/g)?.length ?? 0;
+    if (panels !== 8) add('/', 'gallery_missing', 'critical', `${panels} job panels, expected 8`);
+    for (const m of home.html.matchAll(/<section role="tabpanel" id="job-([\w-]+)"[\s\S]*?<\/section>/g)) {
+      const job = JOBS.find((j) => j.slug === m[1]);
+      if (!m[0].includes(`href="/automations/${m[1]}"`)) add('/', 'gallery_panel_unlinked', 'warning', `job ${m[1]} has no link to its hub`);
+      if (job && !m[0].includes(`href="/automations/${job.sample}"`)) add('/', 'gallery_sample_unlinked', 'warning', `job ${m[1]} has no link to its sample automation`);
+      if (job && !home.html.includes(`<b>${job.label}</b>`)) add('/', 'gallery_label_mismatch', 'warning', `chip for ${m[1]} must read "${job.label}"`);
+    }
+    // Words a reader sees with JavaScript on: everything except the 7 inactive panels.
+    const visibleMain = strip((home.html.match(/<main[^>]*>([\s\S]*?)<\/main>/)?.[1] ?? '').replace(/<section role="tabpanel"(?![^>]*class="job-panel on")[\s\S]*?<\/section>/g, ''));
+    const vw = visibleMain.split(' ').filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+    if (vw < 400) add('/', 'thin_home', 'warning', `${vw} visible words`);
+    const il = home.ld.find((o: any) => o?.['@type'] === 'ItemList') as any;
+    if (!il || il.numberOfItems !== 8 || il.itemListElement.length !== 8) add('/', 'gallery_itemlist', 'warning', 'homepage ItemList must list the 8 jobs');
+    if (/voice note/i.test(home.title) || /voice note/i.test(home.html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? '')) add('/', 'home_targets_one_feature', 'warning', 'voice notes belong on the pillar, not the homepage title or H1');
+  }
+  // Job hubs: one per job, label as H1, unique lead; every automation's breadcrumb goes through its hub.
+  const leads = new Map<string, string>();
+  for (const j of JOBS) {
+    const hub = pages.find((p) => p.path === `/automations/${j.slug}`);
+    if (!hub) { add(`/automations/${j.slug}`, 'hub_missing', 'critical', j.label); continue; }
+    if (!hub.html.includes(`<h1>${j.label}</h1>`)) add(hub.path, 'hub_label_mismatch', 'warning', `H1 must be "${j.label}"`);
+    const lead = hub.html.match(/<p class="lead">([\s\S]*?)<\/p>/)?.[1] ?? '';
+    if (leads.has(lead)) add(hub.path, 'hub_duplicate_lead', 'warning', `same lead as ${leads.get(lead)}`); leads.set(lead, hub.path);
+    for (const id of j.ids) {
+      if (TEMPLATES.some((t) => t.id === j.slug)) add(hub.path, 'hub_slug_clash', 'critical', `automation id equals hub slug ${j.slug}`);
+      const ap = pages.find((p) => p.path === `/automations/${id}`);
+      if (ap) { const bc = ap.ld.find((o: any) => o?.['@type'] === 'BreadcrumbList') as any; if (!bc?.itemListElement?.some((x: any) => String(x.item).endsWith(`/automations/${j.slug}`))) add(ap.path, 'breadcrumb_missing_hub', 'warning', `breadcrumb must go through ${j.slug}`); }
+    }
+  }
+  const llmsTxt = existsSync(join(dist, 'llms.txt')) ? readFileSync(join(dist, 'llms.txt'), 'utf8') : '';
+  for (const j of JOBS) if (!llmsTxt.includes(`[${j.label}](`)) add('/llms.txt', 'llms_job_missing', 'warning', j.label);
+  for (const p of pages.filter((x) => x.html.includes('"@type":"CollectionPage"'))) {
+    if (p.words < 300) add(p.path, 'thin_hub', 'warning', `${p.words} words`);
+    const il = p.ld.find((o: any) => o?.['@type'] === 'ItemList') as any;
+    if (!il || il.numberOfItems < 3) add(p.path, 'hub_itemlist', 'warning', 'job hub needs an ItemList of 3 or more automations');
+    const faq = p.ld.find((o: any) => o?.['@type'] === 'FAQPage') as any;
+    if (!faq || faq.mainEntity.length < 3) add(p.path, 'hub_faq', 'warning', 'job hub needs 3 or more FAQs');
+  }
+  for (const p of pages) {
+    if (/\?/.test(p.canonical)) add(p.path, 'canonical_has_query', 'critical', p.canonical);
+    if (/\bRs\.? ?\d/.test(p.visible)) add(p.path, 'rupee_format', 'warning', 'use ₹, not Rs');
+    if (/\b1 runs\b/.test(p.visible)) add(p.path, 'grammar_runs', 'warning', '"1 runs"');
+  }
+
   for (const [t, ps] of titles) if (ps.length > 1) add(ps.join(', '), 'duplicate_title', 'warning', t);
   for (const [d, ps] of descs) if (ps.length > 1 && d) add(ps.join(', '), 'duplicate_meta_description', 'warning', d);
 

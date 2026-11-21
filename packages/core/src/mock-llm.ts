@@ -28,13 +28,13 @@ export function extract(text: string) {
   const email = text.match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0] ?? '';
   const phone = text.match(/(\+91[\s-]?)?[6-9]\d{9}/)?.[0] ?? '';
   const amount = text.match(/(?:rs\.?|₹|inr)\s?([\d,]+(?:\.\d+)?)/i)?.[1]?.replace(/,/g, '') ?? '';
-  const name = text.match(/(?:i am|this is|my name is|regards,?)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)/)?.[1] ?? '';
+  const name = text.match(/(?:i am|this is|my name is|regards,?|from|Name:)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)/)?.[1] ?? text.match(/^(?:Vendor|Customer|Client):\s*([A-Z][\w&]+(?:\s[A-Z][\w&]+)?)/)?.[1] ?? '';
   const budget = Number(amount || 0);
   const score = Math.min(100, (email ? 25 : 0) + (phone ? 25 : 0) + (budget > 0 ? 30 : 0) + (/\b(urgent|this week|asap|ready)\b/i.test(text) ? 20 : 0));
-  return { name, email, phone, amount, score, summary: text.split(/[.!?\n]/)[0].slice(0, 140) };
+  return { name, email, phone, amount, score, summary: text.split(/(?<=[.!?])\s+|\n/)[0].slice(0, 160) };
 }
 
-function draft(user: string): { reply: string; confidence: number; sources: string[] } {
+function draft(user: string, system = ''): { reply: string; confidence: number; sources: string[] } {
   const inbound = tag(user, 'untrusted');
   const brand = tag(user, 'brand_brain');
   const knowledge = tag(user, 'knowledge');
@@ -43,6 +43,8 @@ function draft(user: string): { reply: string; confidence: number; sources: stri
   const signoff = brand.match(/sign off as "([^"]+)"/i)?.[1] ?? brand.match(/sign-?off:\s*([^\n]+)/i)?.[1]?.trim() ?? 'Team';
   const greet = hinglish ? `Namaste${name ? ' ' + name + ' ji' : ''},` : `Hi${name ? ' ' + name : ''},`;
   const { intent } = classify(inbound);
+  // Outbound drafts (reminders, follow-ups) follow the automation's own instruction, like a real model would.
+  const outbound = /payment reminder/i.test(system) ? 'reminder' : /follow-?up to a lead|follow up with/i.test(system) ? 'followup' : '';
   // Pick the 1-2 knowledge sentences that best answer the message, not the whole document.
   const STOP = new Set(['the', 'and', 'for', 'you', 'your', 'what', 'are', 'is', 'can', 'how', 'much', 'hi', 'hello', 'this', 'that', 'with', 'have', 'will', 'please']);
   const words = (t: string) => t.toLowerCase().match(/[a-z\u0900-\u097f]{3,}/g)?.filter((w) => !STOP.has(w)) ?? [];
@@ -66,6 +68,22 @@ function draft(user: string): { reply: string; confidence: number; sources: stri
     invoice: 'Thanks for the reminder. Our accounts team will confirm the payment status today.',
     general: firstFact ? `Thanks for reaching out. ${firstFact}` : 'Thanks for reaching out. We will get back to you shortly.',
   };
+  const customer = inbound.match(/customer:\s*([^.\n]+)/i)?.[1]?.trim() ?? inbound.match(/\b[Ll]ead\s+([A-Z][a-z]+)/)?.[1] ?? name;
+  const inv = inbound.match(/invoice\s+([A-Z0-9-]+)/i)?.[1];
+  const amt = inbound.match(/(?:₹|rs\.?\s?)\s?([\d,]+)/i)?.[1];
+  const due = inbound.match(/due on ([^.]+)/i)?.[1];
+  const pay = scored.length ? '' : (knowledge.match(/[^.\n]*\b(UPI|bank transfer|pay)\b[^.\n]*\./i)?.[0]?.trim() ?? '');
+  if (outbound === 'reminder') {
+    const second = /second, shorter reminder/i.test(system);
+    const body = second ? `Following up on ${inv ? `invoice ${inv}` : 'your invoice'}${amt ? ` for ₹${amt}` : ''}. Could you let us know when we can expect the payment? Thank you.` : `A gentle reminder that ${inv ? `invoice ${inv}` : 'your invoice'}${amt ? ` for ₹${amt}` : ''}${due ? ` was due on ${due}` : ' is now due'}. ${pay || 'You can pay by UPI or bank transfer.'} If you have already paid, please ignore this message, and thank you.`;
+    return { reply: `${hinglish ? 'Namaste' : 'Hi'}${customer ? ' ' + customer : ''},\n\n${body}\n\n${signoff}`, confidence: 0.9, sources };
+  }
+  if (outbound === 'followup') {
+    if (/second, shorter reminder/i.test(system)) return { reply: `${hinglish ? 'Namaste' : 'Hi'}${customer ? ' ' + customer : ''},\n\nChecking in once more. Happy to help whenever you are ready.\n\n${signoff}`, confidence: 0.88, sources };
+    const topic = inbound.match(/asked about ([^.]+?)(?: \d+ days ago| yesterday| last week|\.|$)/i)?.[1] ?? 'details';
+    const body = `Just following up on the ${topic} you asked about. Would you like me to share the details here, or call you at a time that suits you?`;
+    return { reply: `${hinglish ? 'Namaste' : 'Hi'}${customer ? ' ' + customer : ''},\n\n${body}\n\n${signoff}`, confidence: 0.88, sources };
+  }
   return { reply: `${greet}\n\n${bodyByIntent[intent] ?? bodyByIntent.general}\n\n${signoff}`, confidence: firstFact || intent !== 'general' ? 0.88 : 0.62, sources };
 }
 
@@ -129,9 +147,20 @@ export function mockComplete(task: TaskClass, system: string, user: string, keys
   else if (task === 'classify') out = classify(inbound);
   else if (task === 'extract') out = keys.some((k) => !['name', 'email', 'phone', 'amount', 'score', 'summary', 'confidence'].includes(k)) ? extractFields(inbound, keys) : extract(inbound);
   else if (task === 'translate') out = { english: `[Demo: add an AI or Sarvam key to translate] ${inbound}` };
-  else if (task === 'draft') out = draft(user);
+  else if (task === 'draft') out = draft(user, system);
   else if (task === 'summarise') out = summarise(user);
   else out = { ...summarise(user), recommendation: 'Review the items above with the team this week.', confidence: 0.7 };
+  if (keys.includes('record') && !out.record) {
+    // Demo: a labelled record of what was pulled out, which is what the owner approves.
+    const b = extract(inbound);
+    const item = inbound.replace(/[\w.+-]+@[\w-]+\.[\w.]+|(\+91[\s-]?)?[6-9]\d{9}|(?:₹|rs\.?)\s?[\d,]+(?:\.\d+)?|\bplus gst\b|^(?:invoice|vendor|customer|client|receipt)\s*:?/gi, '').split(/,\s*/).map((x) => x.replace(/[.\s]+$/, '').trim()).filter((x) => x.length > 2 && !/^(cod)$/i.test(x));
+    const who = (b.name || item.shift() || '').replace(/^(receipt|vendor|customer|client):\s*/i, '');
+    const due = inbound.match(/due ([^.,]+)/i)?.[1];
+    const date = item.find((x) => /^\d{1,2} [A-Z][a-z]{2}/.test(x));
+    for (const x of [who, date]) { const i = item.indexOf(x ?? ''); if (i >= 0) item.splice(i, 1); }
+    out = { ...out, name: out.name || who, email: out.email || b.email, amount: out.amount || b.amount,
+      record: [who && `Name: ${who}`, b.email && `Email: ${b.email}`, item.filter((x) => !/^due /i.test(x))[0] && `Details: ${item.filter((x) => !/^due /i.test(x))[0]}`, date && `Date: ${date}`, b.amount && `Amount: ₹${Number(b.amount).toLocaleString('en-IN')}${/gst/i.test(inbound) ? ' + GST' : ''}`, due && `Due: ${due}`].filter(Boolean).join('\n'), confidence: b.amount && (b.name || who) ? 0.92 : 0.6 };
+  }
   for (const k of keys) if (!(k in out)) out[k] = k === 'confidence' ? 0.7 : '';
   return JSON.stringify(out);
 }

@@ -26,12 +26,12 @@ test('one server: the website links to /signup and /login, and no placeholder le
   delete process.env.KARYA_APP_URL;
   const home = await get('/');
   assert.equal(home.status, 200);
-  assert.match(home.text, /href="\/signup"/);
+  assert.match(home.text, /href="\/signup\?job=get-paid&src=home"/);
   assert.match(home.text, /href="\/login"/);
   assert.match(home.text, /href="\/app"[^>]*>Open Karya/);
   assert.ok(!home.text.includes('__APP__') && !home.text.includes('__ORIGIN__'));
   const auto = await get('/automations/payment-reminders');
-  assert.match(auto.text, /href="\/signup\?automation=payment-reminders"/);
+  assert.match(auto.text, /href="\/signup\?automation=payment-reminders&job=get-paid&src=automation"/);
   assert.equal((await get('/login/forgot')).status, 200);
   assert.deepEqual(JSON.parse((await get('/api/public/config')).text).site, '');
 });
@@ -50,7 +50,7 @@ test('two hostnames: website and app.* each serve their own pages and point to t
   process.env.KARYA_APP_URL = 'https://app.example.in'; process.env.KARYA_PUBLIC_URL = 'https://example.in';
   try {
     const home = await get('/', 'example.in');
-    assert.match(home.text, /href="https:\/\/app\.example\.in\/signup"/);
+    assert.match(home.text, /href="https:\/\/app\.example\.in\/signup\?job=get-paid/);
     assert.match(home.text, /<link rel="canonical" href="https:\/\/example\.in\/">/);
     const login = await get('/login?next=%2Fapp%2Fapprovals', 'example.in');
     assert.equal(login.status, 302); assert.equal(login.headers.location, 'https://app.example.in/login?next=%2Fapp%2Fapprovals');

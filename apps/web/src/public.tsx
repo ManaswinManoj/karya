@@ -9,6 +9,20 @@ export function useSite() {
   return data?.site ?? '';
 }
 
+/** What the visitor picked on the website: an automation, a job, an industry. Kept for this browser session. */
+export interface Intent { automation?: string; job?: string; industry?: string; src?: string }
+const clean = (v: string | null, n: number) => (v ?? '').replace(/[^\w-]/g, '').slice(0, n) || undefined;
+export function readIntent(): Intent {
+  const q = new URLSearchParams(location.search);
+  const fromUrl: Intent = { automation: clean(q.get('automation'), 60), job: clean(q.get('job'), 30), industry: clean(q.get('industry'), 30), src: clean(q.get('src'), 20) };
+  let stored: Intent = {};
+  try { stored = JSON.parse(sessionStorage.getItem('karya_intent') ?? '{}'); } catch {}
+  const intent = fromUrl.automation || fromUrl.job || fromUrl.industry ? fromUrl : stored;
+  try { sessionStorage.setItem('karya_intent', JSON.stringify(intent)); } catch {}
+  return intent;
+}
+export const intentQuery = (i: Intent) => Object.entries(i).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v!)}`).join('&');
+
 /** Only same-app paths are allowed as a destination (no open redirects). */
 export function nextPath(): string {
   const n = new URLSearchParams(location.search).get('next') ?? '';
@@ -41,12 +55,12 @@ function Password({ id, value, onChange, autoComplete, describedBy }: { id: stri
   </div>;
 }
 
-const Promise = () => <>
+const Promise = ({ a }: { a: { name: string; noun: string; liveApps: string[] } | null }) => <>
   <h2>What happens next</h2>
   <ul>
     <li>Tell Karya about your business in a few lines, or paste your website.</li>
-    <li>A sample voice note is waiting on your first screen, ready to approve.</li>
-    <li>Connect Zoho CRM, HubSpot or Gmail when you are ready. No card needed.</li>
+    <li>{a ? <>Your first {a.noun} from {a.name} is ready to approve.</> : 'A sample payment reminder is ready to approve.'}</li>
+    <li>{a?.liveApps.length ? `Connect ${a.liveApps.join(' or ')} when you're ready.` : 'Connect your apps when you are ready, or keep testing with sample data.'} No card needed.</li>
     <li>Nothing goes to a customer until you approve it.</li>
   </ul>
 </>;
@@ -54,19 +68,19 @@ const Promise = () => <>
 export function Signup({ onAuthed }: { onAuthed: () => void }) {
   const q = new URLSearchParams(location.search);
   const invite = q.get('invite') ?? '';
-  const automation = (q.get('automation') ?? '').replace(/[^\w-]/g, '').slice(0, 60);
+  const intent = readIntent();
+  const { data: picked } = useApi<{ automation: { id: string; name: string; noun: string; liveApps: string[] } | null; job: { label: string } | null; picked: boolean }>(`/api/public/intent?${intentQuery(intent)}`);
   const { data: inv, error: invErr } = useApi(invite ? `/api/public/invite/${encodeURIComponent(invite)}` : null);
   const [f, setF] = useState({ name: '', business: '', email: q.get('email')?.slice(0, 200) ?? '', whatsapp: '', password: '' });
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => { if (inv?.email) setF((x) => ({ ...x, email: inv.email })); }, [inv]);
-  // An automation chosen on the website opens right after setup.
-  useEffect(() => { if (automation) try { sessionStorage.setItem('karya_next_automation', automation); } catch {} }, [automation]);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr('');
-    try { await api('/api/auth/signup', { body: invite ? { ...f, invite } : f }); onAuthed(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    try { await api('/api/auth/signup', { body: invite ? { ...f, invite } : { ...f, intent } }); onAuthed(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   const set = (k: keyof typeof f) => (e: any) => setF({ ...f, [k]: e.target.value });
-  return <AuthFrame title={invite ? (inv ? `Join ${inv.workspace} on Karya` : 'Join your team') : 'Start your free trial'} sub={invite ? 'Your teammate invited you. Create your login to start.' : 'Takes a minute. 300 free credits, no card.'} aside={invite ? undefined : <Promise />}>
+  return <AuthFrame title={invite ? (inv ? `Join ${inv.workspace} on Karya` : 'Join your team') : 'Start your free trial'} sub={invite ? 'Your teammate invited you. Create your login to start.' : 'Takes a minute. 300 free credits, no card.'} aside={invite ? undefined : <Promise a={picked?.automation ?? null} />}>
+    {!invite && picked?.picked && picked.automation && <p className="intent-line">You'll start with <b>{picked.automation.name}</b>. <a href="/automations" onClick={() => { try { sessionStorage.removeItem('karya_intent'); } catch {} }}>Change</a></p>}
     <form onSubmit={submit} noValidate>
       {(err || (invite && invErr)) && <div className="err" role="alert">{err || invErr}</div>}
       <div className="field"><label htmlFor="name">Your name</label><input id="name" autoComplete="name" value={f.name} onChange={set('name')} required /></div>
@@ -90,7 +104,7 @@ export function Login({ onAuthed }: { onAuthed: () => void }) {
   };
   return <AuthFrame title="Welcome back" sub={going ? 'Sign in to open the page you were going to.' : "Sign in to see what's waiting for you."} aside={<>
     <h2>Waiting for you inside</h2>
-    <ul><li>Drafts and CRM records ready to approve</li><li>Voice notes, transcribed and translated</li><li>A log of everything Karya did</li></ul>
+    <ul><li>Drafts ready for you to approve</li><li>The automations you switched on, and their runs</li><li>A log of everything Karya did</li></ul>
     <p className="muted" style={{ margin: 0 }}>New here? <Link to="/signup">Start free</Link>. 300 credits, no card.</p>
   </>}>
     <form onSubmit={submit} noValidate>

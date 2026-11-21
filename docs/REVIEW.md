@@ -6,11 +6,11 @@ The review was run with the ECC reviewer checklists (security-review, typescript
 
 | Suite | Result |
 |---|---|
-| All unit + API + site tests (core, voice, CRM, orchestration, team, scale, tenancy, security, SEO audit, website↔app journey, password reset) | **76 / 76 pass** |
-| Site audit (OpenSEO checks + AI-crawler access + scroll-craft copy rules), 64 pages | **0 critical, 0 warnings** |
-| axe-core on every public page at 1280px and 390px (128 page loads) | **0 violations** |
+| All unit + API + site tests (core, voice, CRM, orchestration, team, scale, tenancy, security, SEO audit, website↔app journey, password reset) | **81 / 81 pass** |
+| Site audit (OpenSEO checks + AI-crawler access + scroll-craft copy rules), 72 pages | **0 critical, 0 warnings** |
+| axe-core on every public page at 1280px and 390px (144 page loads) | **0 violations** |
 | Strict TypeScript (core + API + site + web) | 0 errors |
-| Browser journey in Chrome (desktop 1366×900 + mobile 390×844) | **30 / 30 steps pass** |
+| Browser journey in Chrome (desktop 1366×900 + mobile 390×844) | **32 / 32 steps pass** |
 | axe-core (WCAG 2.1 AA + best practice), 31 screens | **0 serious / critical** |
 | `docker compose config` for the Oracle deploy | valid (the image build itself wasn't run here: no Docker daemon in this sandbox) |
 | Mobile horizontal overflow | none |

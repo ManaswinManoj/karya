@@ -305,3 +305,98 @@ ul.apps-list li:target { background: var(--accent-wash); margin: 0 calc(-1 * var
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 1ms !important; animation: none !important; scroll-behavior: auto !important; } }
 html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+
+/* =====================================================================
+   JOB GALLERY (home) and SAMPLE CARDS (home, hubs, automation pages)
+   ===================================================================== */
+.hero-stacked { grid-template-columns: 1fr; padding-bottom: var(--s8); }
+.hero-stacked .hero-copy { max-width: 860px; }
+.hero-stacked h1 { max-width: 20ch; }
+.hero-sub .short { display: none; }
+@media (max-width: 899px) { .hero-sub .long { display: none; } .hero-sub .short { display: inline; } }
+
+.gallery { padding: 0 0 var(--s11); }
+.gallery h2 { font-size: clamp(1.4rem, 1.1rem + 1vw, 1.9rem); letter-spacing: -0.025em; }
+.g-sub { margin: var(--s2) 0 var(--s6); }
+.gallery-grid { display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: var(--s7); align-items: start; }
+.job-tabs { display: grid; gap: 4px; position: sticky; top: 80px; }
+.job-tabs [role="tab"] { display: grid; gap: 1px; padding: 10px 12px 10px 14px; min-height: 48px; border-radius: 10px; color: var(--ink); text-decoration: none; border-left: 3px solid transparent; transition: background-color 150ms var(--ease); }
+.job-tabs [role="tab"] b { font-weight: 600; font-size: .98rem; }
+.job-tabs [role="tab"] span { font-size: .82rem; color: var(--ink-soft); }
+.job-tabs [role="tab"]:hover { background: var(--sunk); }
+.job-tabs [role="tab"][aria-selected="true"] { background: var(--accent-wash); border-left-color: var(--accent); }
+.job-tabs [role="tab"][aria-selected="true"] b { color: var(--accent-deep); }
+.job-panels { min-width: 0; }
+.job-panel { margin-bottom: var(--s7); }
+.panel-job { font-size: .95rem; font-weight: 600; margin: 0 0 var(--s3); display: flex; gap: var(--s2); align-items: baseline; }
+.panel-job a { color: var(--ink); }
+.panel-job .muted { font-weight: 400; font-size: .86rem; }
+/* With JavaScript: one job at a time (boot.js picks ?job= before paint). Without: all jobs, stacked. */
+.js .job-panel { display: none; margin-bottom: 0; }
+.js .job-panel.on { display: block; animation: fadein 150ms var(--ease); }
+.js:not([data-job]) #job-get-paid { display: block; }
+.js[data-job] .job-panel { display: none; }
+.js[data-job="get-paid"] #job-get-paid, .js[data-job="leads"] #job-leads, .js[data-job="replies"] #job-replies, .js[data-job="orders"] #job-orders,
+.js[data-job="marketing"] #job-marketing, .js[data-job="paperwork"] #job-paperwork, .js[data-job="staff"] #job-staff, .js[data-job="numbers"] #job-numbers { display: block; }
+.no-js-hidden { display: none; }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+
+.scard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s6) var(--s7); display: grid; gap: var(--s4); box-shadow: var(--e1); min-height: 440px; align-content: start; }
+.scard-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s4); flex-wrap: wrap; }
+.scard-title { margin: 0; font-size: 1.25rem; font-weight: 640; letter-spacing: -0.02em; display: flex; gap: var(--s2); align-items: center; }
+.quiet { color: var(--ink-soft); font-weight: 550; font-size: .92rem; }
+.quiet:hover { color: var(--ink); }
+.scard-outcome { margin: -6px 0 0; color: var(--ink-soft); }
+.scard-io { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); }
+.scard-io > div { min-width: 0; }
+.scard .label { font: 600 .7rem/1.3 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); margin: 0 0 var(--s2); }
+.scard blockquote { margin: 0; padding: var(--s3) var(--s4); background: #faf7ef; border-radius: var(--r); font-size: .95rem; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.scard pre.draft { margin: 0; padding: var(--s3) var(--s4); background: var(--accent-wash); border-radius: var(--r); font: inherit; font-size: .95rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.scard .kv { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px var(--s4); font-size: .92rem; }
+.scard .kv dt { color: var(--ink-soft); text-transform: capitalize; } .scard .kv dd { margin: 0; font-weight: 580; overflow-wrap: anywhere; }
+.scard-will { margin: 0; font-size: .95rem; padding-top: var(--s3); border-top: 1px dashed var(--line-strong); }
+.uses { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--s2); font-size: .86rem; }
+.uses li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--canvas); }
+.uses .tag { font-size: .72rem; }
+.scard-foot { display: flex; align-items: center; gap: var(--s4); flex-wrap: wrap; }
+.scard-foot .btn { min-height: 44px; }
+.also { margin: 0; font-size: .9rem; color: var(--ink-soft); }
+.aka { font-size: .9rem; }
+
+.job-index ul { list-style: none; padding: 0; margin: var(--s5) 0 0; display: flex; flex-wrap: wrap; gap: var(--s2); }
+.job-index a { display: inline-flex; min-height: 40px; align-items: center; padding: 6px 14px; border: 1px solid var(--line-strong); border-radius: 99px; color: var(--ink); text-decoration: none; font-weight: 550; font-size: .92rem; background: var(--surface); }
+.job-index a:hover { border-color: var(--accent); }
+.hub-list { list-style: none; padding: 0; margin: var(--s5) 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
+.hub-list li { padding: var(--s5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); display: grid; gap: var(--s2); align-content: start; }
+.hub-list h3 { margin: 0; font-size: 1.08rem; } .hub-list p { margin: 0; }
+
+@media (max-width: 899px) {
+  .gallery-grid { grid-template-columns: 1fr; gap: var(--s4); }
+  .job-tabs { position: static; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)); padding: 2px var(--gutter) 6px; gap: var(--s2);
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+  .job-tabs::-webkit-scrollbar { display: none; }
+  .job-tabs [role="tab"] { scroll-snap-align: start; white-space: nowrap; min-height: 44px; padding: 8px 16px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--surface); }
+  .job-tabs [role="tab"] span { display: none; }
+  .job-tabs [role="tab"][aria-selected="true"] { background: var(--ink); border-color: var(--ink); } .job-tabs [role="tab"][aria-selected="true"] b { color: #fff; }
+  .scard { padding: var(--s5); min-height: 0; }
+  .scard-io { grid-template-columns: 1fr; }
+  .hub-list { grid-template-columns: 1fr; }
+  .gallery { padding-bottom: var(--s10); }
+}
+@media (prefers-reduced-motion: reduce) { .js .job-panel.on { animation: none; } }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Fold: H1 on two lines and at least 4 jobs visible at 1440×900; on phones all 8 job chips wrap into view. */
+.hero-stacked { padding-top: 48px; padding-bottom: 40px; }
+.hero-stacked h1 { font-size: clamp(2.1rem, 1.3rem + 2.6vw, 3.4rem); max-width: 22ch; }
+.hero-stacked .hero-sub { margin-top: var(--s4); }
+.hero-stacked .hero-cta { margin-top: var(--s5); }
+.gallery .g-sub { margin-bottom: var(--s4); }
+@media (max-width: 899px) {
+  .hero-stacked { padding-top: var(--s5); padding-bottom: var(--s6); }
+  .gallery h2 { font-size: 1.3rem; }
+  .gallery .g-sub { display: none; }
+  .job-tabs { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; -webkit-mask-image: none; mask-image: none; gap: 6px; }
+  .job-tabs [role="tab"] { min-height: 40px; padding: 6px 12px; }
+  .job-tabs [role="tab"] b { font-size: .9rem; }
+}

@@ -5,12 +5,13 @@ import { mkdirSync, writeFileSync, readFileSync, rmSync, copyFileSync, readdirSy
 import { join, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import {
-  TEMPLATES, CATEGORIES, PLANS, PROVIDERS, ACTIONS, LANGUAGES, CREDIT_WEIGHTS, PRESETS, runTemplateDemo, runVoiceDemo,
-  type Template, type VoiceDemo,
+  TEMPLATES, PLANS, PROVIDERS, ACTIONS, LANGUAGES, CREDIT_WEIGHTS, PRESETS, runTemplateDemo, runVoiceDemo,
+  JOBS, BEHIND_THE_SCENES, SYNONYMS, INDUSTRY_LEAD, jobOf, type Template, type VoiceDemo, type TemplateDemo,
 } from '../../packages/core/src/index.ts';
-import { SITE, ONE_LINER, CATEGORY_SLUG, CATEGORY_INTRO, LIVE_APPS, TRIGGER_LABEL, TASK_LABEL, FN_LABEL, GENERAL_FAQ, INDUSTRIES, type Faq } from './content.ts';
+import { SITE, ONE_LINER, LIVE_APPS, TRIGGER_LABEL, TASK_LABEL, FN_LABEL, GENERAL_FAQ, INDUSTRIES, HUBS, type Faq } from './content.ts';
+import { sampleCard, signupUrl, autoUrl, appBadges } from './gallery.ts';
 import { layout, esc, abs, faqHtml, faqLd, organizationLd, type Page, type Asset } from './render.ts';
-import { renderHome } from './home.ts';
+import { renderHome, type GalleryItem } from './home.ts';
 
 const ROOT = import.meta.dirname;
 const OUT = join(ROOT, 'dist');
@@ -18,7 +19,6 @@ const BUILT = new Date().toISOString().slice(0, 10);
 const inr = (n: number) => '₹' + n.toLocaleString('en-IN');
 const provider = (id: string) => PROVIDERS.find((p) => p.id === id)!;
 const tpl = (id: string) => TEMPLATES.find((t) => t.id === id)!;
-const autoUrl = (t: Template) => (t.id === 'voice-to-crm' ? '/voice-notes-to-crm' : `/automations/${t.id}`);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const lc = (s: string) => (/^Karya\b/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
 const fitTitle = (...c: string[]) => c.find((x) => x.length >= 10 && x.length <= 60) ?? c.at(-1)!.slice(0, 60);
@@ -40,6 +40,7 @@ function stepsOf(t: Template): string[] {
   for (const n of t.graph.nodes) {
     if (n.kind === 'trigger') out.push(TRIGGER_LABEL[n.source!] ?? 'Something happens in one of your apps');
     else if (n.kind === 'speech') out.push('Karya transcribes the voice note in the language it was spoken, then translates it into English');
+    else if (n.kind === 'ai_step' && t.pattern === 'remind' && n.task === 'draft') out.push(n.id === 'draft1' ? (t.id === 'payment-reminders' ? 'It drafts a polite reminder with the invoice number, amount and due date' : t.id === 'follow-up' ? 'It drafts a friendly follow-up to the lead who went quiet' : 'It drafts a polite reminder') : 'If there is still no reply, it drafts a shorter second reminder');
     else if (n.kind === 'ai_step') out.push(n.fieldMap ? 'It fills your CRM fields from what the customer said' : n.catalogue ? 'It reads the message and picks which of your automations should handle it' : TASK_LABEL[n.task!] ?? 'An AI step runs');
     else if (n.kind === 'function') out.push(FN_LABEL[n.fn!] ?? 'It works out the next step');
     else if (n.kind === 'branch') out.push(n.on?.includes('intent') ? 'Spam stops here; everything else carries on' : 'It takes the right path for this case');
@@ -63,38 +64,45 @@ function approvalSentence(t: Template): string {
 }
 
 // ---------- pages ----------
+const demoCache = new Map<string, TemplateDemo>();
+const demoOf = async (t: Template) => { if (!demoCache.has(t.id)) demoCache.set(t.id, await runTemplateDemo(t)); return demoCache.get(t.id)!; };
 const pages: Page[] = [];
 const llms: string[] = [];   // llms-full.txt sections
 let assets: Asset;
 
 async function automationPage(t: Template) {
-  const d = await runTemplateDemo(t);
+  const d = await demoOf(t);
   const steps = stepsOf(t);
+  const job = jobOf(t.id);
   const apps = t.providers.map(provider);
   const appNames = apps.map((a) => a.name.replace(/ \(.*\)$/, ''));
-  const related = TEMPLATES.filter((x) => x.id !== t.id && (x.category === t.category || x.providers.some((p) => t.providers.includes(p) && p !== 'webhook'))).slice(0, 5);
+  const related = [...(job ? job.ids.filter((id) => id !== t.id).map(tpl) : []), ...TEMPLATES.filter((x) => x.id !== t.id && !job?.ids.includes(x.id) && x.providers.some((p) => t.providers.includes(p) && p !== 'webhook'))].slice(0, 5);
+  const live = apps.filter((a) => LIVE_APPS.has(a.id)).map((a) => a.name.replace(/ \(.*\)$/, ''));
+  const preview = apps.filter((a) => !LIVE_APPS.has(a.id)).map((a) => a.name.replace(/ \(.*\)$/, ''));
+  const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
   const credits = Math.max(1, d.credits);
   const faq: Faq[] = [
-    { q: `Which apps does ${t.name} work with?`, a: `${t.name} uses ${appNames.join(', ')}. ${apps.filter((a) => LIVE_APPS.has(a.id)).length ? `${apps.filter((a) => LIVE_APPS.has(a.id)).map((a) => a.name.replace(/ \(.*\)$/, '')).join(' and ')} connect${apps.filter((a) => LIVE_APPS.has(a.id)).length === 1 ? 's' : ''} for real today; ` : ''}${apps.some((a) => !LIVE_APPS.has(a.id)) ? 'the others run in preview with sample data until their live connection ships.' : 'all of them are live.'}` },
+    { q: `Which apps does ${t.name} work with?`, a: `${t.name} uses ${list(appNames)}. ${live.length ? `${list(live)} connect${live.length === 1 ? 's' : ''} live today.` : ''}${preview.length ? ` ${list(preview)} ${preview.length === 1 ? 'is' : 'are'} in Preview: you can set ${t.name} up and test it with sample data now, and it switches to the live connection when that ships.` : ''}`.trim() },
     { q: `Does ${t.name} do anything without my approval?`, a: approvalSentence(t) },
     { q: `How many credits does ${t.name} use?`, a: `A typical run uses about ${plural(credits, 'credit')}, which is ${inr(credits * 0.5)} at the top-up price of ₹500 for 1,000 credits. With your own OpenAI or Anthropic key it uses none.` },
   ];
   const lead = `${t.name} is a Karya automation that helps you ${lc(t.outcome)}. ${steps[0]}, ${lc(steps[1] ?? 'Karya handles it')}. ${approvalSentence(t)}`;
+  const aka = (SYNONYMS[t.id] ?? []).filter((w) => w.length > 3);
+  const extra = t.id === 'payment-reminders' ? '<p>Works from your outstanding list, the khata or udhaar dues you already keep. Razorpay, Zoho Books and WhatsApp Business connections are in Preview, so today you can try it with sample data.</p>' : '';
+  const signup = signupUrl({ automation: t.id, job: job?.slug, src: 'automation' });
   const example = `<section aria-labelledby="ex"><h2 id="ex">A sample run</h2>
-    <p class="note">This is the output of Karya's offline demo model on a labelled sample, generated when this page was built. With a real AI model the wording is fuller; the steps are the same.</p>
-    <div class="io"><div><h3>What came in</h3><blockquote>${esc(d.input)}</blockquote></div>
-    <div><h3>What Karya produced</h3>${d.drafted ? `<pre class="draft">${esc(d.drafted)}</pre>` : ''}${d.record ? `<dl class="kv">${Object.entries(d.record).filter(([, v]) => v !== '').map(([k, v]) => `<dt>${esc(k.replace(/_/g, ' '))}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
-    <ul class="did">${d.actions.map((a) => `<li><b>${esc(a.label)}</b>${a.to ? ` to ${esc(a.to)}` : ''}</li>`).join('') || '<li>Nothing was sent: the run stopped where it should.</li>'}</ul></div></div></section>`;
+    <p class="note">Real output from Karya on labelled sample data, generated when this page was built. With your own facts and a full AI model the wording is richer; the steps are the same.</p>
+    ${sampleCard(t, d, { job, src: 'automation', headingLevel: 3 })}</section>`;
   const body = `<article class="page">
-  <header class="page-head"><p class="kicker"><a href="/automations#${CATEGORY_SLUG[t.category]}">${esc(t.category)}</a></p><h1>${esc(t.name)}</h1><p class="lead">${esc(lead)}</p>
-    <p class="cta-line"><a class="btn primary" href="__APP__/signup?automation=${t.id}">Start free with ${esc(t.name)}</a> <span class="muted">${PLANS[0].credits} credits, no card</span></p></header>
+  <header class="page-head">${job ? `<p class="kicker"><a href="/automations/${job.slug}">${esc(job.label)}</a></p>` : ''}<h1>${esc(t.name)}</h1><p class="lead">${esc(lead)}</p>${extra}${aka.length ? `<p class="muted aka">Also known as: ${esc(aka.join(', '))}</p>` : ''}
+    <p class="cta-line"><a class="btn primary" href="${signup}">Start free with ${esc(t.name)}</a> <span class="muted">${PLANS[0].credits} credits, no card</span></p></header>
   <section aria-labelledby="how"><h2 id="how">How it works</h2><ol class="steps">${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></section>
   ${example}
   <section aria-labelledby="apps"><h2 id="apps">Apps it connects to</h2><ul class="apps">${apps.map((a) => `<li><a href="/integrations#${a.id}">${esc(a.name)}</a> <span class="tag ${LIVE_APPS.has(a.id) ? 'live' : ''}">${LIVE_APPS.has(a.id) ? 'Live' : 'Preview'}</span></li>`).join('')}</ul></section>
   ${faqHtml(faq)}
-  <nav class="related" aria-labelledby="rel"><h2 id="rel">Related automations</h2><ul>${related.map((r) => `<li><a href="${autoUrl(r)}">${esc(r.name)}</a><span>${esc(r.outcome)}</span></li>`).join('')}</ul></nav>
+  <nav class="related" aria-labelledby="rel"><h2 id="rel">${job ? `More for ${esc(lc(job.label))}` : 'Related automations'}</h2><ul>${related.map((r) => `<li><a href="${autoUrl(r)}">${esc(r.name)}</a><span>${esc(r.outcome)}</span></li>`).join('')}</ul></nav>
 </article>`;
-  const title = fitTitle(`${t.name}: ${t.outcome}`, `${t.name} automation for small businesses`, `${t.name} automation | Karya`, `${t.name} | Karya`);
+  const title = t.id === 'payment-reminders' ? 'Payment reminder automation on WhatsApp | Karya' : fitTitle(`${t.name}: ${t.outcome}`, `${t.name} automation for small businesses`, `${t.name} automation | Karya`, `${t.name} | Karya`);
   // Pick the most specific description that fits 70–160 characters without being cut off.
   const descs = [
     `${t.outcome}. ${steps[0]}; Karya does the work and waits for your approval. Works with ${appNames.slice(0, 3).join(', ')}.`,
@@ -102,24 +110,54 @@ async function automationPage(t: Template) {
     `${t.outcome}. Karya does the work and waits for your approval. Works with ${appNames.slice(0, 2).join(' and ')}.`,
     `${t.outcome}, with Karya. It does the work and waits for your approval before anything goes out.`,
   ];
-  const description = descs.find((x) => x.length >= 70 && x.length <= 160) ?? fitDesc(descs[0]);
-  pages.push({ path: autoUrl(t), title, description, body, section: '/automations', ogType: 'article',
-    crumbs: [{ name: 'Home', path: '/' }, { name: 'Automations', path: '/automations' }, { name: t.name, path: autoUrl(t) }], ld: [faqLd(faq)] });
+  const description = t.id === 'payment-reminders' ? 'Karya sends polite WhatsApp payment reminders for unpaid invoices and your outstanding list. You approve each one before it goes. Start free.' : descs.find((x) => x.length >= 70 && x.length <= 160) ?? fitDesc(descs[0]);
+  pages.push({ path: autoUrl(t), title, description, body, section: '/automations', ogType: 'article', signup,
+    crumbs: [{ name: 'Home', path: '/' }, { name: 'Automations', path: '/automations' }, ...(job ? [{ name: job.label, path: `/automations/${job.slug}` }] : []), { name: t.name, path: autoUrl(t) }], ld: [faqLd(faq)] });
   llms.push(`## ${t.name}\nURL: ${abs(autoUrl(t))}\n\n${lead}\n\nHow it works:\n${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n\nApps: ${appNames.join(', ')}.\n\n${faq.map((f) => `Q: ${f.q}\nA: ${f.a}`).join('\n\n')}`);
 }
 
 function automationsHub() {
-  const groups = CATEGORIES.map((c) => {
-    const ts = TEMPLATES.filter((t) => t.category === c);
-    return `<section id="${CATEGORY_SLUG[c]}" aria-labelledby="h-${CATEGORY_SLUG[c]}"><h2 id="h-${CATEGORY_SLUG[c]}">${esc(c)} <span class="count">${ts.length}</span></h2><p>${esc(CATEGORY_INTRO[c])}</p>
-      <ul class="catalog">${ts.map((t) => `<li><a href="${autoUrl(t)}">${esc(t.name)}</a><span>${esc(t.outcome)}</span></li>`).join('')}</ul></section>`;
-  }).join('');
+  const row = (t: Template) => `<li><a href="${autoUrl(t)}">${esc(t.name)}</a><span>${esc(t.outcome)}</span></li>`;
+  const groups = JOBS.map((j) => `<section id="${j.slug}" aria-labelledby="h-${j.slug}"><h2 id="h-${j.slug}"><a href="/automations/${j.slug}">${esc(j.label)}</a> <span class="count">${j.ids.length}</span></h2><p>${esc(HUBS[j.slug].lead)}</p>
+      <ul class="catalog">${j.ids.map(tpl).map(row).join('')}</ul><p class="more-link"><a href="${signupUrl({ job: j.slug, src: 'hub' })}">Start free with ${esc(lc(j.label))}</a></p></section>`).join('')
+    + `<section id="behind-the-scenes" aria-labelledby="h-bts"><h2 id="h-bts">Behind the scenes <span class="count">${BEHIND_THE_SCENES.length}</span></h2><p>Automations that keep the others running: routing, building your own, backups and health checks.</p><ul class="catalog">${BEHIND_THE_SCENES.map(tpl).map(row).join('')}</ul></section>`;
   const body = `<article class="page wide"><header class="page-head"><h1>All ${TEMPLATES.length} Karya automations</h1>
-    <p class="lead">Karya runs ${TEMPLATES.length} ready-made AI automations across ${CATEGORIES.length} areas of a small business, from replying to customer email to turning voice notes into CRM leads. Each one drafts or prepares the work and waits for your approval before anything is sent or saved.</p></header>${groups}</article>`;
-  pages.push({ path: '/automations', title: `All ${TEMPLATES.length} AI automations for small businesses | Karya`, description: `Browse Karya's ${TEMPLATES.length} AI automations for Indian businesses: email and WhatsApp replies, lead follow-up, invoices, reviews, voice notes to CRM and more.`, body,
+    <p class="lead">Karya runs ${TEMPLATES.length} ready-made AI automations for Indian small businesses, grouped by the job they take off your plate: getting paid, leads, customer replies, orders, reviews, paperwork, staff and reports. Each one drafts or prepares the work and waits for your approval before anything is sent or saved.</p>
+    <nav class="job-index" aria-label="Jobs"><ul>${JOBS.map((j) => `<li><a href="#${j.slug}">${esc(j.label)}</a></li>`).join('')}</ul></nav></header>${groups}</article>`;
+  pages.push({ path: '/automations', title: `All ${TEMPLATES.length} AI automations for small businesses | Karya`, description: `Browse Karya's ${TEMPLATES.length} AI automations for Indian businesses by job: payment reminders, invoices, lead follow-up, customer replies, reviews and more.`, body,
     crumbs: [{ name: 'Home', path: '/' }, { name: 'Automations', path: '/automations' }],
-    ld: [{ '@context': 'https://schema.org', '@type': 'ItemList', name: 'Karya automations', numberOfItems: TEMPLATES.length, itemListElement: TEMPLATES.map((t, i) => ({ '@type': 'ListItem', position: i + 1, name: t.name, url: abs(autoUrl(t)) })) }] });
-  llms.push(`## All automations\nURL: ${abs('/automations')}\n\n${CATEGORIES.map((c) => `### ${c}\n${TEMPLATES.filter((t) => t.category === c).map((t) => `- ${t.name}: ${t.outcome} (${abs(autoUrl(t))})`).join('\n')}`).join('\n\n')}`);
+    ld: [{ '@context': 'https://schema.org', '@type': 'ItemList', name: 'Karya automations by job', numberOfItems: JOBS.length, itemListElement: JOBS.map((j, i) => ({ '@type': 'ListItem', position: i + 1, name: j.label, url: abs(`/automations/${j.slug}`) })) }] });
+  llms.push(`## All automations\nURL: ${abs('/automations')}\n\n${JOBS.map((j) => `### ${j.label}\n${j.ids.map(tpl).map((t) => `- ${t.name}: ${t.outcome} (${abs(autoUrl(t))})`).join('\n')}`).join('\n\n')}\n\n### Behind the scenes\n${BEHIND_THE_SCENES.map(tpl).map((t) => `- ${t.name}: ${t.outcome} (${abs(autoUrl(t))})`).join('\n')}`);
+}
+
+async function jobHubs() {
+  for (const j of JOBS) {
+    const hub = HUBS[j.slug];
+    const sample = tpl(j.sample);
+    const d = await demoOf(sample);
+    const items = j.ids.map(tpl);
+    const shared: Faq[] = [
+      { q: `Does anything happen without my approval?`, a: 'No. Every reminder, reply, record and post waits in your Approvals inbox until you approve it. You can let routine work run on its own later, and payments, refunds and deletions always need a person.' },
+      { q: 'How much does it cost?', a: `Start free with ${PLANS[0].credits} credits and no card. Paid plans start at ${inr(PLANS.filter((p) => p.id !== 'trial')[0].priceInr)} a month plus GST, and you can bring your own AI key instead of using credits.` },
+    ];
+    const faq = [...hub.faq, ...shared];
+    const signup = signupUrl({ job: j.slug, automation: j.sample, src: 'job' });
+    const body = `<article class="page wide"><header class="page-head"><p class="kicker"><a href="/automations">All automations</a></p><h1>${esc(j.label)}</h1><p class="lead">${esc(hub.lead)}</p>
+      <p class="cta-line"><a class="btn primary" href="${signup}">Start free with ${esc(sample.name)}</a> <span class="muted">${PLANS[0].credits} credits, no card</span></p></header>
+      <section aria-labelledby="ex"><h2 id="ex">See it work</h2>${sampleCard(sample, d, { job: j, src: 'job', headingLevel: 3 })}</section>
+      <section aria-labelledby="all"><h2 id="all">${items.length} automation${items.length === 1 ? '' : 's'} for ${esc(lc(j.label))}</h2>
+        <ul class="hub-list">${items.map((t) => `<li><h3><a href="${autoUrl(t)}">${esc(t.name)}</a></h3><p>${esc(t.outcome)}.</p>${appBadges(t)}<p><a class="quiet" href="${signupUrl({ automation: t.id, job: j.slug, src: 'job' })}">Start free with ${esc(t.name)}</a></p></li>`).join('')}</ul></section>
+      ${j.slug === 'leads' ? '<section aria-labelledby="vn"><h2 id="vn">Leads arrive as voice notes?</h2><p>Voice Note to CRM turns WhatsApp voice notes in Tamil, Hindi, Telugu and 19 more Indian languages into English records in Zoho CRM or HubSpot. <a href="/voice-notes-to-crm">See how voice notes to CRM works</a>.</p></section>' : ''}
+      ${faqHtml(faq)}
+      <nav class="related" aria-labelledby="oj"><h2 id="oj">Other jobs Karya does</h2><ul>${JOBS.filter((x) => x.slug !== j.slug).map((x) => `<li><a href="/automations/${x.slug}">${esc(x.label)}</a><span>${esc(x.sub)}</span></li>`).join('')}</ul></nav></article>`;
+    const withCta = `${hub.lead} Start free.`;
+    const desc = withCta.length <= 160 ? withCta : hub.lead.length <= 160 ? hub.lead : fitDesc(hub.lead);
+    pages.push({ path: `/automations/${j.slug}`, title: hub.title, description: desc, body, section: '/automations', signup,
+      crumbs: [{ name: 'Home', path: '/' }, { name: 'Automations', path: '/automations' }, { name: j.label, path: `/automations/${j.slug}` }],
+      ld: [{ '@context': 'https://schema.org', '@type': 'CollectionPage', name: j.label, url: abs(`/automations/${j.slug}`), description: hub.lead },
+        { '@context': 'https://schema.org', '@type': 'ItemList', name: `${j.label} automations`, numberOfItems: items.length, itemListElement: items.map((t, i) => ({ '@type': 'ListItem', position: i + 1, name: t.name, url: abs(autoUrl(t)) })) }, faqLd(faq)] });
+    llms.push(`## ${j.label}\nURL: ${abs(`/automations/${j.slug}`)}\n\n${hub.lead}\n\nAutomations:\n${items.map((t) => `- ${t.name}: ${t.outcome}`).join('\n')}\n\nSample (${sample.name}): came in "${d.input}"\n\n${faq.map((f) => `Q: ${f.q}\nA: ${f.a}`).join('\n\n')}`);
+  }
 }
 
 function recordTable(v: VoiceDemo) {
@@ -139,14 +177,14 @@ async function industryPages() {
     const map = PRESETS[ind.preset].map;
     const faq = [...ind.faq, { q: 'Which CRM does it save to?', a: 'Zoho CRM and HubSpot connect with one sign-in. Any other CRM works through a webhook (Zapier, Make, n8n or its own API).' }];
     const body = `<article class="page"><header class="page-head"><p class="kicker"><a href="/industries">Industries</a></p><h1>${esc(ind.h1)}</h1><p class="lead">${esc(ind.lead)}</p>
-      <p class="cta-line"><a class="btn primary" href="__APP__/signup">Start free</a> <span class="muted">300 credits, no card</span></p></header>
+      <p class="cta-line"><a class="btn primary" href="${signupUrl({ industry: ind.slug, automation: INDUSTRY_LEAD[ind.slug], job: jobOf(INDUSTRY_LEAD[ind.slug])?.slug, src: 'industry' })}">Start free</a> <span class="muted">${PLANS[0].credits} credits, no card</span></p></header>
       <section aria-labelledby="who"><h2 id="who">Who it's for</h2><p>${esc(ind.who)}</p></section>
       <section aria-labelledby="sample"><h2 id="sample">A voice note, start to finish</h2>${voiceSample(v, `A ${LANGUAGES[v.speech.language]} voice note run through Karya's ${PRESETS[ind.preset].label.toLowerCase()} setup`)}</section>
       <section aria-labelledby="fields"><h2 id="fields">The fields Karya fills</h2><table><thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead><tbody>${map.fields.map((f) => `<tr><td>${esc(f.label)}${f.required ? ' <span class="tag">Required</span>' : ''}</td><td>${esc(f.type === 'enum' ? 'Choice' : f.type === 'money' ? 'Amount (₹)' : f.type.charAt(0).toUpperCase() + f.type.slice(1))}</td><td>${esc(f.options ? f.options.join(', ') : f.hint ?? '')}</td></tr>`).join('')}</tbody></table>
         <p>${map.stages.length ? `Stage rules: ${esc(map.stages.map((s) => `${map.fields.find((f) => f.key === s.field)?.label} ${s.op === 'filled' ? 'is filled in' : s.op === 'gte' ? `is at least ${inr(Number(s.value))}` : `is "${s.value}"`} → ${s.stage}`).join('; '))}; otherwise ${esc(map.defaultStage)}.` : `Every record starts at "${esc(map.defaultStage)}".`} You can add fields, rename them to match your CRM and change every rule.</p></section>
       <section aria-labelledby="pair"><h2 id="pair">Automations that pair well</h2><ul class="catalog">${ind.automations.map(tpl).map((t) => `<li><a href="${autoUrl(t)}">${esc(t.name)}</a><span>${esc(t.outcome)}</span></li>`).join('')}</ul></section>
       ${faqHtml(faq)}</article>`;
-    pages.push({ path: `/industries/${ind.slug}`, title: ind.title, description: ind.description, body, ogType: 'article',
+    pages.push({ path: `/industries/${ind.slug}`, title: ind.title, description: ind.description, body, ogType: 'article', signup: signupUrl({ industry: ind.slug, automation: INDUSTRY_LEAD[ind.slug], job: jobOf(INDUSTRY_LEAD[ind.slug])?.slug, src: 'industry' }),
       crumbs: [{ name: 'Home', path: '/' }, { name: 'Industries', path: '/industries' }, { name: ind.name, path: `/industries/${ind.slug}` }], ld: [faqLd(faq)] });
     hubItems.push(`<li><a href="/industries/${ind.slug}">${esc(ind.name)}</a><span>${esc(ind.description)}</span></li>`);
     llms.push(`## ${ind.h1}\nURL: ${abs(`/industries/${ind.slug}`)}\n\n${ind.lead}\n\nFields: ${map.fields.map((f) => f.label).join(', ')}.\n\nSample (${LANGUAGES[v.speech.language]}): "${v.speech.english}"\n\n${faq.map((f) => `Q: ${f.q}\nA: ${f.a}`).join('\n\n')}`);
@@ -170,7 +208,7 @@ async function voicePillar() {
   ];
   const body = `<article class="page"><header class="page-head"><h1>Turn voice notes in any Indian language into CRM records</h1>
     <p class="lead">Karya transcribes customer voice notes in Tamil, Hindi, Telugu and 19 more Indian languages, translates them into English, fills the fields your CRM needs, and waits for you to approve before saving to Zoho CRM, HubSpot or any other CRM.</p>
-    <p class="cta-line"><a class="btn primary" href="__APP__/signup">Start free</a> <span class="muted">or <a href="/#demo">watch one run on the home page</a></span></p></header>
+    <p class="cta-line"><a class="btn primary" href="${signupUrl({ automation: 'voice-to-crm', job: 'leads', src: 'pillar' })}">Start free with Voice Note to CRM</a> <span class="muted">or <a href="/#demo">watch one run on the home page</a></span></p></header>
     <section aria-labelledby="how"><h2 id="how">How it works</h2><ol class="steps">${stepsOf(t).map((s) => `<li>${esc(s)}</li>`).join('')}</ol></section>
     <section aria-labelledby="ex"><h2 id="ex">One voice note, start to finish</h2>${voiceSample(v, 'A Tamil property enquiry, run through the real-estate setup')}</section>
     <section aria-labelledby="checks"><h2 id="checks">Checks before anything is saved</h2><ul class="plain">
@@ -182,7 +220,7 @@ async function voicePillar() {
     <section aria-labelledby="crm"><h2 id="crm">Where the record goes</h2><p><a href="/integrations#zoho_crm">Zoho CRM</a> (every data centre, including zoho.in) and <a href="/integrations#hubspot">HubSpot</a> connect with one sign-in, and Karya reads their fields for you. Any other CRM works through a <a href="/integrations#webhook">webhook</a>: Karya posts the fields, the stage and both transcripts as JSON.</p></section>
     <section aria-labelledby="ind"><h2 id="ind">Ready-made setups</h2><ul class="catalog">${INDUSTRIES.map((i) => `<li><a href="/industries/${i.slug}">${esc(i.name)}</a><span>${esc(i.description)}</span></li>`).join('')}</ul></section>
     ${faqHtml(faq)}</article>`;
-  pages.push({ path: '/voice-notes-to-crm', title: 'Voice notes in Indian languages to CRM records | Karya', description: 'Turn customer voice notes in Tamil, Hindi, Telugu and 19 more Indian languages into Zoho CRM or HubSpot records. Karya translates, fills fields, you approve.', body, ogType: 'article',
+  pages.push({ path: '/voice-notes-to-crm', signup: signupUrl({ automation: 'voice-to-crm', job: 'leads', src: 'pillar' }), title: 'WhatsApp voice notes to CRM, in Indian languages | Karya', description: 'Turn customer voice notes in Tamil, Hindi, Telugu and 19 more Indian languages into Zoho CRM or HubSpot records. Karya translates, fills fields, you approve.', body, ogType: 'article',
     crumbs: [{ name: 'Home', path: '/' }, { name: 'Voice notes to CRM', path: '/voice-notes-to-crm' }], ld: [faqLd(faq)] });
   llms.push(`## Voice notes to CRM\nURL: ${abs('/voice-notes-to-crm')}\n\nKarya transcribes customer voice notes in 22 Indian languages, translates them into English, fills CRM fields and waits for approval before saving to Zoho CRM, HubSpot or any CRM via webhook.\n\nSample (Tamil): "${v.speech.native}"\nEnglish: "${v.speech.english}"\nSaved: ${Object.entries(v.record.fields).filter(([, x]) => x !== '').map(([k, x]) => `${k}=${x}`).join('; ')}; stage=${v.record.stage}\n\n${faq.map((f) => `Q: ${f.q}\nA: ${f.a}`).join('\n\n')}`);
 }
@@ -267,7 +305,7 @@ Sitemap: ${SITE.origin}/sitemap.xml
 }
 
 function sitemap(indexable: Page[]) {
-  const prio = (p: string) => (p === '/' ? '1.0' : ['/automations', '/voice-notes-to-crm', '/pricing'].includes(p) ? '0.9' : p.startsWith('/industries') ? '0.8' : '0.7');
+  const prio = (p: string) => (p === '/' ? '1.0' : ['/automations', '/voice-notes-to-crm', '/pricing', ...JOBS.map((j) => `/automations/${j.slug}`)].includes(p) ? '0.9' : p.startsWith('/industries') ? '0.8' : '0.7');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${indexable.map((p) => `  <url><loc>${abs(p.path)}</loc><lastmod>${BUILT}</lastmod><priority>${prio(p.path)}</priority></url>`).join('\n')}
@@ -281,7 +319,7 @@ function llmsTxt() {
 > ${ONE_LINER}
 
 Key facts:
-- ${TEMPLATES.length} ready-made automations in ${CATEGORIES.length} areas: sales and CRM, customer messages, marketing, finance and orders, HR, documents, insights and platform.
+- ${TEMPLATES.length} ready-made automations, grouped by the job they do: ${JOBS.map((j) => j.label.toLowerCase()).join('; ')}.
 - Voice notes in 22 Indian languages (via Sarvam AI) become English CRM records in Zoho CRM, HubSpot or any CRM via webhook.
 - Owner approval first. Auto-send unlocks only after 20 approvals with under 10% edits; payments, refunds and deletes always need a person.
 - Every number in a reply must come from the business's own facts; every phone number and amount from a voice note must have been said.
@@ -289,9 +327,12 @@ Key facts:
 - Bring your own OpenAI or Anthropic key, or use included credits. MCP server for ChatGPT, Claude and Cursor.
 
 ## Product
-- [Live demo](${abs('/')}): a sample Tamil voice note turned into a Zoho CRM lead, step by step
+- [Home](${abs('/')}): automations by job, with a real sample run for each
 - [Voice notes to CRM](${abs('/voice-notes-to-crm')}): languages, checks, CRMs and cost
-- [All automations](${abs('/automations')}): the ${TEMPLATES.length} automations by area
+- [All automations](${abs('/automations')}): the ${TEMPLATES.length} automations by job
+
+## Jobs
+${JOBS.map((j) => `- [${j.label}](${abs(`/automations/${j.slug}`)}): ${HUBS[j.slug].lead}`).join('\n')}
 - [Pricing](${abs('/pricing')}): plans, credits and bring-your-own-key
 - [Integrations](${abs('/integrations')}): which apps are live and which are in preview
 - [Security and data](${abs('/security')}): approvals, rules, encryption and retention
@@ -301,7 +342,10 @@ Key facts:
 ${INDUSTRIES.map((i) => `- [${i.name}](${abs(`/industries/${i.slug}`)}): ${i.description}`).join('\n')}
 
 ## Automations
-${TEMPLATES.map((t) => `- [${t.name}](${abs(autoUrl(t))}): ${t.outcome}`).join('\n')}
+${JOBS.map((j) => `### ${j.label}\n${j.ids.map(tpl).map((t) => `- [${t.name}](${abs(autoUrl(t))}): ${t.outcome}`).join('\n')}`).join('\n\n')}
+
+### Behind the scenes
+${BEHIND_THE_SCENES.map(tpl).map((t) => `- [${t.name}](${abs(autoUrl(t))}): ${t.outcome}`).join('\n')}
 
 ## Optional
 - [Full text of this site](${abs('/llms-full.txt')})
@@ -316,27 +360,32 @@ async function main() {
     css: asset(join(ROOT, 'assets/site.css'), 'site.css'),
     homeJs: asset(join(ROOT, 'assets/home.js'), 'home.js'),
     siteJs: asset(join(ROOT, 'assets/site.js'), 'site.js'),
+    bootJs: asset(join(ROOT, 'assets/boot.js'), 'boot.js'),
   };
   for (const f of readdirSync(join(ROOT, 'assets/fonts'))) copyFileSync(join(ROOT, 'assets/fonts', f), join(OUT, 's/fonts', f));
   for (const f of ['og.png', 'logo.png', 'favicon.svg']) copyFileSync(join(ROOT, 'assets', f), join(OUT, 's', f));
 
   const demos = { ta: await runVoiceDemo('ta', 'real_estate_lead'), hi: await runVoiceDemo('hi', 'clinic_appointment'), te: await runVoiceDemo('te', 'order_intake') };
-  const home = renderHome(demos, { faq: GENERAL_FAQ.slice(0, 5), industries: INDUSTRIES, contactEmail: SITE.contactEmail, whatsapp: SITE.whatsapp });
-  pages.push({ path: '/', kind: 'home', title: 'Karya: WhatsApp voice notes to CRM, in Indian languages', section: '/',
-    description: 'Karya turns WhatsApp voice notes in Tamil, Hindi, Telugu and 19 more Indian languages into Zoho CRM or HubSpot leads. You approve each one. Start free.',
-    body: home.body, ld: [organizationLd(), faqLd(GENERAL_FAQ.slice(0, 5)), { '@context': 'https://schema.org', '@type': 'WebSite', name: 'Karya', url: abs('/'), inLanguage: SITE.lang, publisher: { '@id': `${SITE.origin}/#org` } },
+  const gallery: GalleryItem[] = [];
+  for (const job of JOBS) { const t = tpl(job.sample); gallery.push({ job, t, d: await demoOf(t), siblings: job.ids.filter((id) => id !== t.id).map(tpl) }); }
+  const home = renderHome(demos, gallery, { faq: GENERAL_FAQ.slice(0, 5), industries: INDUSTRIES, contactEmail: SITE.contactEmail, whatsapp: SITE.whatsapp, liveApps: [...LIVE_APPS].map((id) => provider(id).name.replace(/ \(.*\)$/, '')) });
+  pages.push({ path: '/', kind: 'home', title: 'Karya: AI automations for Indian small businesses', section: '/', signup: signupUrl({ job: JOBS[0].slug, src: 'home' }),
+    description: `${TEMPLATES.length} ready-made AI automations for Indian small businesses: payment reminders, invoices, lead follow-ups and customer replies. You approve each one. Start free.`,
+    body: home.body, ld: [organizationLd(), faqLd(GENERAL_FAQ.slice(0, 5)),
+      { '@context': 'https://schema.org', '@type': 'ItemList', name: 'Karya automations by job', numberOfItems: JOBS.length, itemListElement: JOBS.map((j, i) => ({ '@type': 'ListItem', position: i + 1, name: j.label, url: abs(`/automations/${j.slug}`) })) }, { '@context': 'https://schema.org', '@type': 'WebSite', name: 'Karya', url: abs('/'), inLanguage: SITE.lang, publisher: { '@id': `${SITE.origin}/#org` } },
       { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Karya', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: abs('/'), description: ONE_LINER,
         offers: { '@type': 'AggregateOffer', priceCurrency: 'INR', lowPrice: 0, highPrice: Math.max(...PLANS.map((p) => p.priceInr)), offerCount: PLANS.length } }] });
   llms.unshift(`# Karya\nURL: ${abs('/')}\n\n${ONE_LINER}\n\n${home.text}`);
 
   for (const t of TEMPLATES) if (t.id !== 'voice-to-crm') await automationPage(t);
   automationsHub();
+  await jobHubs();
   await voicePillar();
   await industryPages();
   pricingPage(); faqPage(); integrationsPage(); securityPage();
 
   const notFound: Page = { path: '/404', kind: 'error', noindex: true, title: 'Page not found | Karya', description: 'This page does not exist. Find Karya automations, industries, pricing and answers from here.',
-    body: `<article class="page"><header class="page-head"><h1>This page does not exist</h1><p class="lead">The link may be old or mistyped. These pages are a good place to start.</p></header><ul class="catalog"><li><a href="/">Home</a><span>Watch a voice note become a CRM lead</span></li><li><a href="/automations">All automations</a><span>${TEMPLATES.length} automations by area</span></li><li><a href="/pricing">Pricing</a><span>Plans in rupees</span></li><li><a href="/faq">Questions</a><span>Common answers</span></li></ul></article>` };
+    body: `<article class="page"><header class="page-head"><h1>This page does not exist</h1><p class="lead">The link may be old or mistyped. These pages are a good place to start.</p></header><ul class="catalog"><li><a href="/">Home</a><span>Pick a job and see Karya do it</span></li><li><a href="/automations">All automations</a><span>${TEMPLATES.length} automations by job</span></li><li><a href="/pricing">Pricing</a><span>Plans in rupees</span></li><li><a href="/faq">Questions</a><span>Common answers</span></li></ul></article>` };
 
   for (const p of pages) {
     const file = p.path === '/' ? join(OUT, 'index.html') : join(OUT, p.path, 'index.html');

@@ -8,7 +8,7 @@ import { applyFieldMap, defaultFieldMap, schemaPrompt, type FieldMap, type Appli
 import type { Template } from './templates.ts';
 
 export const DEMO_BRAND: BrandProfile = {
-  businessName: 'Sample Business', voice: 'Warm, clear and concise', language: 'english', signoff: 'Team Sample',
+  businessName: 'Meena Traders', voice: 'Warm, clear and concise', language: 'english', signoff: 'Team Meena Traders',
   banned: [], rules: ['Never promise prices, dates or offers that are not in the facts'],
   // Facts for the labelled sample business, written to match the questions in the template samples.
   facts: ['The 2BHK apartments in Baner are available, priced from ₹78 lakh.', 'Open Monday to Saturday, 10am to 7pm.', 'Site visits run daily from 10am to 6pm.', 'Standard delivery takes 3 working days.', 'A teeth cleaning costs ₹1,500.'], examples: [],
@@ -87,7 +87,7 @@ export async function runTemplateDemo(t: Template): Promise<TemplateDemo> {
   const input = String(t.sample.text ?? t.sample.transcript ?? (t.sample.demoSample ? DEMO_SAMPLES[String(t.sample.demoSample)]?.english : '') ?? '');
   return {
     input, steps: state.steps.map((s) => s.note), credits,
-    drafted: v.draft?.reply ?? v.sum?.summary ?? v.report?.summary ?? undefined,
+    drafted: v.draft?.reply ?? v.draft1?.reply ?? v.extract?.record ?? v.sum?.summary ?? v.report?.summary ?? (v.analyse ? `${v.analyse.summary}\n\nNext: ${v.analyse.recommendation}` : undefined),
     record: v.crm?.fields,
     actions: sent,
   };

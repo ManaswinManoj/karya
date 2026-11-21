@@ -11,7 +11,7 @@ import {
 import { handleMcp } from './mcp.ts';
 import {
   PRESETS, validateFieldMap, LANGUAGES, oauthApp, authorizeUrl, exchangeCode, listFields, suggestMapping, DEMO_ZOHO_LEAD_FIELDS, type CrmProvider,
-  TEMPLATES, templateById, CATEGORIES, PROVIDERS, PLANS, planById, brandFromText, chunk, search, fetchPage, runAiStep, DEFAULT_ROUTING, MODELS,
+  TEMPLATES, templateById, JOBS, BEHIND_THE_SCENES, LIVE_PROVIDERS, jobOf, sampleNoun, searchTemplates, CATEGORIES, PROVIDERS, PLANS, planById, brandFromText, chunk, search, fetchPage, runAiStep, DEFAULT_ROUTING, MODELS,
 } from '../../../packages/core/src/index.ts';
 
 type Ctx = { req: IncomingMessage; res: ServerResponse; db: DB; body: any; params: Record<string, string>; user?: any; ws?: string; query: URLSearchParams };
@@ -110,6 +110,18 @@ route('GET', '/api/public/config', 'none', () => ({
   contactEmail: process.env.SITE_CONTACT_EMAIL ?? '',
 }));
 
+// What the visitor picked on the website (signup + onboarding copy). Public, no account data.
+route('GET', '/api/public/intent', 'none', (c) => {
+  const job = JOBS.find((j) => j.slug === c.query.get('job')) ?? jobOf(String(c.query.get('automation') ?? ''));
+  const t = templateById(String(c.query.get('automation') ?? '')) ?? (job ? templateById(job.sample) : undefined);
+  const name = (id: string) => (PROVIDERS.find((p) => p.id === id)?.name ?? id).replace(/ \(.*\)$/, '');
+  return {
+    automation: t ? { id: t.id, name: t.name, noun: sampleNoun(t.id), liveApps: t.providers.filter((p) => LIVE_PROVIDERS.has(p)).map(name), apps: t.providers.map(name) } : null,
+    job: job ? { slug: job.slug, label: job.label } : null,
+    picked: !!templateById(String(c.query.get('automation') ?? '')),
+  };
+});
+
 route('GET', '/api/public/invite/:token', 'none', (c) => {
   const inv = openInvite(c.db, c.params.token);
   if (!inv) throw new HttpError(404, 'this invite link has expired or was already used; ask for a new one');
@@ -138,7 +150,8 @@ route('POST', '/api/auth/signup', 'none', (c) => {
   const uid = id('usr'), ws = id('ws');
   const isFirst = !c.db.prepare('SELECT 1 FROM users LIMIT 1').get();
   c.db.prepare('INSERT INTO users (id, email, name, pw_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid, email, name, hashPassword(pw), isFirst || email === process.env.KARYA_ADMIN_EMAIL ? 1 : 0, now());
-  c.db.prepare('INSERT INTO workspaces (id, name, industry, settings, created_at) VALUES (?, ?, ?, ?, ?)').run(ws, business, String(c.body.industry ?? 'other'), JSON.stringify({ maxDiscount: 10, goal: c.body.goal ?? '', whatsapp: String(c.body.whatsapp ?? '').replace(/\D/g, '').slice(0, 15) }), now());
+  c.db.prepare('INSERT INTO workspaces (id, name, industry, settings, created_at) VALUES (?, ?, ?, ?, ?)').run(ws, business, String(c.body.industry ?? 'other'), JSON.stringify({ maxDiscount: 10, goal: c.body.goal ?? '', whatsapp: String(c.body.whatsapp ?? '').replace(/\D/g, '').slice(0, 15),
+      intent: { automation: String(c.body.intent?.automation ?? '').replace(/[^\w-]/g, '').slice(0, 60), job: String(c.body.intent?.job ?? '').replace(/[^\w-]/g, '').slice(0, 30), industry: String(c.body.intent?.industry ?? '').replace(/[^\w-]/g, '').slice(0, 30), src: String(c.body.intent?.src ?? '').replace(/[^\w-]/g, '').slice(0, 20) } }), now());
   c.db.prepare('INSERT INTO members (user_id, workspace_id, role) VALUES (?, ?, ?)').run(uid, ws, 'owner');
   ledgerAdd(c.db, ws, planById('trial').credits, 'Trial credits');
   saveBrand(c.db, ws, DEFAULT_BRAND(business), 'Created');
@@ -249,10 +262,19 @@ route('DELETE', '/api/brand/candidates/:id', 'user', (c) => {
 });
 
 // ---------- templates & automations ----------
-route('GET', '/api/templates', 'user', () => ({
-  categories: CATEGORIES,
-  templates: TEMPLATES.map(({ graph, ...t }) => ({ ...t, steps: graph.nodes.length })),
-}));
+// The catalogue, grouped by the same 8 jobs as the website. ?q= ranks by owner words (ledger, khata, udhaar…).
+route('GET', '/api/templates', 'user', (c) => {
+  const q = String(c.query.get('q') ?? '').slice(0, 80);
+  const list = q ? searchTemplates(q) : TEMPLATES;
+  return {
+    categories: CATEGORIES,
+    jobs: JOBS.map((j) => ({ slug: j.slug, label: j.label, sub: j.sub, ids: j.ids, sample: j.sample, noun: j.noun })),
+    behindTheScenes: BEHIND_THE_SCENES,
+    live: [...LIVE_PROVIDERS],
+    templates: list.map(({ graph, ...t }) => ({ ...t, steps: graph.nodes.length, job: jobOf(t.id)?.slug ?? 'behind', noun: sampleNoun(t.id),
+      apps: t.providers.map((id) => ({ id, name: (PROVIDERS.find((p) => p.id === id)?.name ?? id).replace(/ \(.*\)$/, ''), live: LIVE_PROVIDERS.has(id) })) })),
+  };
+});
 
 route('GET', '/api/templates/:id', 'user', (c) => {
   const t = templateById(c.params.id);
@@ -374,7 +396,7 @@ route('GET', '/api/connections', 'user', (c) => {
   const rows = new Map((c.db.prepare('SELECT provider, status, demo, label, created_at, last_used_at FROM connections WHERE workspace_id = ?').all(c.ws!) as any[]).map((r) => [r.provider, r]));
   const used = new Map<string, string[]>();
   for (const a of c.db.prepare('SELECT template_id, name FROM automations WHERE workspace_id = ?').all(c.ws!) as any[]) for (const p of templateById(a.template_id)?.providers ?? []) used.set(p, [...(used.get(p) ?? []), a.name]);
-  return PROVIDERS.map((p) => ({ ...p, connection: rows.get(p.id) ?? null, usedBy: used.get(p.id) ?? [], oauthReady: (p.id === 'zoho_crm' || p.id === 'hubspot') && !!oauthApp(p.id) }));
+  return PROVIDERS.map((p) => ({ ...p, connection: rows.get(p.id) ?? null, usedBy: used.get(p.id) ?? [], oauthReady: (p.id === 'zoho_crm' || p.id === 'hubspot') && !!oauthApp(p.id), live: LIVE_PROVIDERS.has(p.id) }));
 });
 
 // ---------- real OAuth for Zoho CRM and HubSpot ----------

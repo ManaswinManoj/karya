@@ -11,7 +11,15 @@ Own the query cluster **"voice note to CRM" in Indian languages**. Tools that pu
 
 **Brand risk:** "Kaarya AI" exists on Product Hunt. Check trademark and the domain before launch, and consider a distinguishing domain (for example karya.in vs a `getkarya`-style name).
 
-## What is on the site (64 pages + 404)
+## What is on the site (72 pages + 404)
+
+Since the journey rework (docs/JOURNEY.md): the homepage targets the shared outcome ("AI automations for Indian small businesses"), with an 8-job gallery and ItemList; 8 job hubs at `/automations/<job>` (CollectionPage, ItemList, FAQPage) target category queries such as "payment reminder automation"; the voice-notes title moved to the pillar page.
+
+AI prompts to check monthly: payment reminder automation for small business India · how to send WhatsApp payment reminders automatically · app to remind customers about udhaar on WhatsApp · AI automation tools for small business India · best WhatsApp CRM for Indian small business · automate lead follow-up on WhatsApp India · AI to reply to Google reviews for a small business · turn WhatsApp voice notes into CRM leads in Hindi or Tamil · GST invoice automation for small business · AI back office tools for Indian MSMEs with approval before sending.
+
+Places to get listed: Techjockey (small-business WhatsApp software), OfficeChai "AI for MSME" list, G2.
+
+### Original page families
 
 | Page family | URLs | Target intent | Structured data |
 | --- | --- | --- | --- |

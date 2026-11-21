@@ -1,7 +1,7 @@
 // Signed-in app: shell, onboarding, home, approvals.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { RecordApproval } from './voice.tsx';
-import { useSite } from './public.tsx';
+import { useSite, readIntent, type Intent } from './public.tsx';
 import { api, Link, useApi, useRoute, useT, useLang, useToast, Icon, Empty, Loading, ErrorBox, ago } from './lib.tsx';
 
 export type Me = { user: any; workspace: any; credits: number; runsThisMonth: number; limits: any; onboarded: boolean; byok: boolean };
@@ -30,7 +30,7 @@ export function Shell({ me, children, pending, onSignOut }: { me: Me; children: 
         <Link to="/app" className="logo mobile-only"><span className="logo-mark" aria-hidden>क</span>Karya</Link>
         <span className="muted ws-name" style={{ fontSize: '.9rem' }}>{me.workspace.name}</span>
         <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-          <button className="sm ghost" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')} aria-label={lang === 'en' ? 'हिन्दी में देखें' : 'View in English'}>{lang === 'en' ? 'हिं' : 'EN'}</button>
+          <button className="sm ghost lang" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')} aria-label={lang === 'en' ? 'Language: English. Switch to हिन्दी' : 'भाषा: हिन्दी। Switch to English'}><span aria-hidden>{lang === 'en' ? 'English · हिन्दी' : 'हिन्दी · English'}</span></button>
           <button className="sm ghost" onClick={onSignOut}>{t('Sign out')}</button>
         </div>
       </header>
@@ -53,30 +53,53 @@ export function More({ me }: { me: Me }) {
 }
 
 // ---------- onboarding ----------
-const GOALS: { id: string; label: string; sub: string; templates: string[] }[] = [
-  { id: 'reply', label: 'Reply to customers faster', sub: 'Email, reviews, website questions', templates: ['email-responder', 'review-manager', 'knowledge-assistant'] },
-  { id: 'leads', label: 'Win more leads', sub: 'Score, follow up, answer buyers', templates: ['lead-qualification', 'follow-up', 'sales-assistant'] },
-  { id: 'paid', label: 'Get paid on time', sub: 'Invoices, reminders, reports', templates: ['payment-reminders', 'invoice-automation', 'report-generator'] },
-  { id: 'book', label: 'Fill my calendar', sub: 'Bookings, reminders, reviews', templates: ['appointment-scheduler', 'survey-automation', 'review-manager'] },
-  { id: 'voice', label: 'Turn voice notes into CRM leads', sub: 'Tamil, Hindi or any Indian language', templates: ['voice-to-crm', 'lead-qualification', 'follow-up'] },
-];
 // For voice notes: what kind of business, so the CRM fields and the sample note fit.
 const INDUSTRIES = [
-  { preset: 'real_estate_lead', label: 'Real estate', sample: 'ta', note: 'Tamil property enquiry' },
-  { preset: 'clinic_appointment', label: 'Clinic / healthcare', sample: 'hi', note: 'Hindi appointment request' },
-  { preset: 'order_intake', label: 'Wholesale / orders', sample: 'te', note: 'Telugu order' },
-  { preset: 'sales_lead', label: 'Other sales', sample: 'ta', note: 'Tamil enquiry' },
-  { preset: 'support_ticket', label: 'Customer support', sample: 'hi', note: 'Hindi voice note' },
+  { preset: 'real_estate_lead', slug: 'real-estate', label: 'Real estate', sample: 'ta', note: 'Tamil property enquiry' },
+  { preset: 'clinic_appointment', slug: 'clinics', label: 'Clinic / healthcare', sample: 'hi', note: 'Hindi appointment request' },
+  { preset: 'order_intake', slug: 'wholesale-orders', label: 'Wholesale / orders', sample: 'te', note: 'Telugu order' },
+  { preset: 'sales_lead', slug: 'sales-teams', label: 'Other sales', sample: 'ta', note: 'Tamil enquiry' },
+  { preset: 'support_ticket', slug: 'customer-support', label: 'Customer support', sample: 'hi', note: 'Hindi voice note' },
 ];
+
+type Cat = { jobs: { slug: string; label: string; sub: string; ids: string[]; sample: string; noun: string }[]; live: string[]; templates: any[] };
 
 export function Onboarding({ me, done, onSignOut }: { me: Me; done: () => void; onSignOut: () => void }) {
   const toast = useToast(); const { go } = useRoute(); const site = useSite();
+  // What they picked on the website travels here (saved at signup), so they never choose it twice.
+  const intent: Intent = { ...readIntent(), ...(me.workspace.settings?.intent ?? {}) };
+  const { data: cat } = useApi<Cat>('/api/templates');
   const [step, setStep] = useState(0);
   const [text, setText] = useState(''); const [url, setUrl] = useState('');
   const [scan, setScan] = useState<any>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const [goal, setGoal] = useState(GOALS[0]); const [industry, setIndustry] = useState(INDUSTRIES[0]);
+  const [jobSlug, setJobSlug] = useState<string>('');
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [industry, setIndustry] = useState(INDUSTRIES.find((i) => i.slug === intent.industry) ?? INDUSTRIES[0]);
   const [installed, setInstalled] = useState<any[]>([]);
+  const [more, setMore] = useState(false);
+  const [notify, setNotify] = useState<string[]>([]);
   const { data: conns, reload: reloadConns } = useApi<any[]>(step === 2 ? '/api/connections' : null, [step]);
+
+  const tpl = (id: string) => cat?.templates.find((t) => t.id === id);
+  const picked = intent.automation && tpl(intent.automation) ? tpl(intent.automation) : null;
+  const jobs = cat?.jobs ?? [];
+  const job = jobs.find((j) => j.slug === jobSlug) ?? jobs[0];
+  // First time the catalogue arrives: pick the job and tick the picked automation plus the next two in its job.
+  useEffect(() => {
+    if (!cat || jobSlug) return;
+    const j = cat.jobs.find((x) => x.slug === intent.job) ?? cat.jobs.find((x) => intent.automation && x.ids.includes(intent.automation)) ?? cat.jobs[0];
+    chooseJob(j.slug, picked?.id);
+  }, [cat]);
+  function chooseJob(slug: string, first?: string) {
+    const j = (cat?.jobs ?? []).find((x) => x.slug === slug); if (!j) return;
+    setJobSlug(slug); setMore(false);
+    const lead = first && j.ids.includes(first) ? first : j.ids[0];
+    setTicked([lead, ...j.ids.filter((id) => id !== lead)].slice(0, 3));
+  }
+  const toggle = (id: string) => setTicked((xs) => (xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]));
+  // What Skip shows: the automation they picked, else their job's sample. A voice note only for Voice Note to CRM.
+  const skipId = picked?.id ?? (jobs.find((x) => x.slug === intent.job)?.sample ?? 'payment-reminders');
+  const skipNoun = tpl(skipId)?.noun ?? 'result';
 
   const doScan = async () => {
     setBusy(true); setErr('');
@@ -85,58 +108,59 @@ export function Onboarding({ me, done, onSignOut }: { me: Me; done: () => void; 
       if (!r.ok) setErr(r.note); else setScan(r);
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
+  const switchOn = async (ids: string[]) => {
+    const out: any[] = [];
+    for (const id of ids) out.push(await api('/api/automations', { body: { templateId: id } }));
+    const voice = out.find((a) => a.templateId === 'voice-to-crm');
+    if (voice) {
+      const d = await api(`/api/automations/${voice.id}`);
+      const map = d.presets.find((p: any) => p.id === industry.preset)?.map;
+      if (map) await api(`/api/automations/${voice.id}`, { method: 'PATCH', body: { fieldMap: map } });
+    }
+    return out;
+  };
   const install = async () => {
     setBusy(true); setErr('');
-    try {
-      const out: any[] = [];
-      for (const id of goal.templates) out.push(await api('/api/automations', { body: { templateId: id } }));
-      const voice = out.find((a) => a.templateId === 'voice-to-crm');
-      if (voice) {
-        const d = await api(`/api/automations/${voice.id}`);
-        const map = d.presets.find((p: any) => p.id === industry.preset)?.map;
-        if (map) await api(`/api/automations/${voice.id}`, { method: 'PATCH', body: { fieldMap: map } });
-      }
-      setInstalled(out); setStep(2);
-    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    try { setInstalled(await switchOn(ticked)); setStep(2); }
+    catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
-  const needed = useMemo(() => [...new Set(installed.flatMap((a) => a.providers))], [installed]);
-  const connect = async (p: string) => { try { await api(`/api/connections/${p}`, { body: {} }); reloadConns(); } catch (e: any) { toast({ text: e.message, kind: 'bad' }); } };
+  // The first sample goes through the same path real work takes, and lands in Approvals.
+  const runSample = async (a: any) => {
+    if (a.templateId === 'voice-to-crm') {
+      const res = await fetch(`/api/automations/${a.id}/audio?demo=${industry.sample}&from=${encodeURIComponent('Sample customer')}`, { method: 'POST', headers: { 'content-type': 'audio/ogg' }, body: new Blob(['sample']), credentials: 'same-origin' });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not send the sample voice note');
+      return `Karya turned a ${industry.note} into a CRM record. Have a look.`;
+    }
+    const t = await api(`/api/templates/${a.templateId}`);
+    await api(`/api/automations/${a.id}/run`, { body: { input: { ...t.sample, __sample: true } } });
+    return `${a.name} prepared your first ${tpl(a.templateId)?.noun ?? 'draft'}. Have a look.`;
+  };
   const finish = async () => {
-    setBusy(true);
+    setBusy(true); setErr('');
     try {
-      const first = installed[0];
-      if (first.templateId === 'voice-to-crm') {
-        // A sample voice note that matches their industry, through the same upload path a real note takes.
-        const res = await fetch(`/api/automations/${first.id}/audio?demo=${industry.sample}&from=${encodeURIComponent('Sample customer')}`, { method: 'POST', headers: { 'content-type': 'audio/ogg' }, body: new Blob(['sample']), credentials: 'same-origin' });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not send the sample voice note');
-        done(); toast({ text: `Karya turned a ${industry.note} into a CRM record. Have a look.` }); go('/app/approvals');
-        return;
-      }
-      const t = await api(`/api/templates/${first.templateId}`);
-      // A first message that fits *their* business, so the first draft is the "aha", not a stranger's sample.
-      const own = { id: 'welcome-1', from: 'priya.customer@gmail.com', subject: 'Prices and timings', text: 'Hi, this is Priya Nair. What are your prices, and are you open this Saturday?', reviewer: 'Priya Nair', rating: 5, ticketId: 'T-1001' };
-      await api(`/api/automations/${first.id}/run`, { body: { input: t.pattern === 'respond' || t.pattern === 'schedule' ? { ...t.sample, ...own } : t.sample } });
-      done();
-      toast({ text: `${first.name} drafted its first reply. Have a look.` });
-      go('/app/approvals');
+      const first = installed.find((a) => a.templateId === picked?.id) ?? installed[0];
+      const msg = await runSample(first);
+      try { sessionStorage.removeItem('karya_intent'); } catch {}
+      done(); toast({ text: msg }); go('/app/approvals');
     } catch (e: any) { setErr(e.message); setBusy(false); }
   };
-
-  // Skip: switch on Voice Note to CRM with a ready field map and drop a sample voice note in Approvals,
-  // so the first screen in the product is never a dead end. Everything can be changed later.
+  // Skip: switch on only the automation they came for (it asks before doing anything) and show its sample.
   const skip = async () => {
     setBusy(true); setErr('');
     try {
-      const a = await api('/api/automations', { body: { templateId: 'voice-to-crm' } });
-      const d = await api(`/api/automations/${a.id}`);
-      const map = d.presets.find((p: any) => p.id === INDUSTRIES[0].preset)?.map;
-      if (map) await api(`/api/automations/${a.id}`, { method: 'PATCH', body: { fieldMap: map } });
-      const res = await fetch(`/api/automations/${a.id}/audio?demo=${INDUSTRIES[0].sample}&from=${encodeURIComponent('Sample customer')}`, { method: 'POST', headers: { 'content-type': 'audio/ogg' }, body: new Blob(['sample']), credentials: 'same-origin' });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not load the sample');
-      done(); toast({ text: 'A sample voice note is waiting for you. Finish setup any time from Brand Brain and Connections.' }); go('/app/approvals');
+      const [a] = await switchOn([skipId]);
+      const msg = await runSample(a);
+      try { sessionStorage.removeItem('karya_intent'); } catch {}
+      done(); toast({ text: `${msg} It asks before doing anything; turn it off any time.` }); go('/app/approvals');
     } catch (e: any) { setErr(e.message); setBusy(false); }
   };
+  const needed = useMemo(() => [...new Set(installed.flatMap((a) => a.providers))], [installed]);
+  const live = new Set(cat?.live ?? []);
+  const connect = async (p: string) => { try { await api(`/api/connections/${p}`, { body: {} }); reloadConns(); } catch (e: any) { toast({ text: e.message, kind: 'bad' }); } };
   const LABELS = ['About your business', 'First automations', 'Connect apps'];
+  const shown = job ? (more || job.ids.length <= 4 ? job.ids : job.ids.slice(0, 4)) : [];
+  const rows = (conns ?? []).filter((p) => needed.includes(p.id)).sort((a, b) => Number(live.has(b.id)) - Number(live.has(a.id)));
+  const anyConnected = rows.some((p) => p.connection);
   return <div className="wizard-page">
     <header className="auth-head">
       <span className="logo"><span className="logo-mark" aria-hidden>क</span>Karya</span>
@@ -151,9 +175,9 @@ export function Onboarding({ me, done, onSignOut }: { me: Me; done: () => void; 
 
     {step === 0 && <section className="stack" aria-labelledby="s1">
       <h1 id="s1">Namaste {me.user.name.split(' ')[0]}! Teach Karya about {me.workspace.name}.</h1>
-      <p className="ink2">Paste a few lines about your business: what you sell, prices, timings, how you like to talk to customers. Or give us your website.</p>
+      <p className="ink2">{picked ? 'So your invoices and messages sound like you, p' : 'P'}aste a few lines about your business: what you sell, prices, timings and payment terms. Or give us your website.</p>
       {!scan && <div className="card">
-        <div className="field"><label htmlFor="about">About your business</label><textarea id="about" value={text} onChange={(e) => setText(e.target.value)} placeholder="Sharma Dental Clinic, Andheri West. Open Mon–Sat, 10am–8pm. Cleaning ₹1,500, root canal ₹6,000. We speak English and Hindi. Call 98200 12345." /></div>
+        <div className="field"><label htmlFor="about">About your business</label><textarea id="about" value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: Meena Traders, wholesale rice and pulses in Madurai. Open Mon–Sat, 9am–8pm. Delivery in 2 days. UPI or bank transfer, 15 days credit for regular shops." /></div>
         <div className="field"><label htmlFor="url">…or your website</label><input id="url" type="url" inputMode="url" placeholder="https://yourbusiness.in" value={url} onChange={(e) => setUrl(e.target.value)} /><div className="hint">We read public pages only. You can edit everything after.</div></div>
         <button className="primary" onClick={doScan} disabled={busy || (!text.trim() && !url.trim())}>{busy && <span className="spinner" aria-hidden />}Scan my brand</button>
       </div>}
@@ -172,30 +196,40 @@ export function Onboarding({ me, done, onSignOut }: { me: Me; done: () => void; 
     </section>}
 
     {step === 1 && <section className="stack" aria-labelledby="s2">
-      <h1 id="s2">What should Karya take off your plate first?</h1>
-      <p className="ink2">We'll switch on three automations for this. You can add any of the 52 later.</p>
-      <div className="choice" role="group" aria-label="Goal">{GOALS.map((g) => <button key={g.id} aria-pressed={goal.id === g.id} onClick={() => setGoal(g)}><span><b>{g.label}</b><br /><span className="muted" style={{ fontSize: '.88rem', fontWeight: 450 }}>{g.sub}</span></span></button>)}</div>
-      {goal.id === 'voice' && <div className="stack">
-        <h2 style={{ fontSize: '1.1rem', margin: '8px 0 0' }}>What kind of business?</h2>
-        <p className="ink2" style={{ margin: 0 }}>We'll set up the right CRM fields for you. You can change them later.</p>
-        <div className="choice" role="group" aria-label="Industry">{INDUSTRIES.map((x) => <button key={x.preset} aria-pressed={industry.preset === x.preset} onClick={() => setIndustry(x)}>{x.label}</button>)}</div>
-      </div>}
-      <button className="primary" onClick={install} disabled={busy}>{busy && <span className="spinner" aria-hidden />}Switch these on</button>
+      <h1 id="s2">{picked ? `You picked ${picked.name}. Let's set it up.` : 'What should Karya take off your plate first?'}</h1>
+      <p className="ink2">{picked ? `We've ticked ${picked.name} and two automations that go with it. Change them if you like.` : `Pick one job. We've ticked 3 automations for it; change them if you like. You can add any of the ${cat?.templates.length ?? 52} later.`}</p>
+      {!cat ? <Loading /> : <>
+        <div className="jobgrid" role="radiogroup" aria-label="Job">{jobs.map((j) => <button key={j.slug} role="radio" aria-checked={job?.slug === j.slug} onClick={() => chooseJob(j.slug, picked?.id)}><b>{j.label}</b><span>{j.sub}</span></button>)}</div>
+        {job && <fieldset className="ticks"><legend>Automations for {job.label.toLowerCase()}</legend>
+          {shown.map((id) => { const t = tpl(id); if (!t) return null; return <label key={id} className="tick"><input type="checkbox" checked={ticked.includes(id)} onChange={() => toggle(id)} /><span><b>{t.name}</b><span className="muted">{t.outcome}</span><span className="appchips">{t.apps.map((a: any) => <span key={a.id} className={`chip ${a.live ? 'ok' : ''}`}>{a.name} · {a.live ? 'Live' : 'Preview'}</span>)}</span></span></label>; })}
+          {job.ids.length > 4 && !more && <button className="link" onClick={() => setMore(true)}>Show {job.ids.length - 4} more</button>}
+        </fieldset>}
+        {ticked.includes('voice-to-crm') && <div className="stack">
+          <h2 style={{ fontSize: '1.1rem', margin: '8px 0 0' }}>What kind of business?</h2>
+          <p className="ink2" style={{ margin: 0 }}>We'll set up the right CRM fields for your voice notes. You can change them later.</p>
+          <div className="choice" role="group" aria-label="Industry">{INDUSTRIES.map((x) => <button key={x.preset} aria-pressed={industry.preset === x.preset} onClick={() => setIndustry(x)}>{x.label}</button>)}</div>
+        </div>}
+        <div className="row"><button className="primary" onClick={install} disabled={busy || ticked.length === 0}>{busy && <span className="spinner" aria-hidden />}Switch on {ticked.length} automation{ticked.length === 1 ? '' : 's'}</button>{ticked.length === 0 && <span className="hint">Pick at least one.</span>}</div>
+      </>}
     </section>}
 
     {step === 2 && <section className="stack" aria-labelledby="s3">
-      <h1 id="s3">Connect the apps they use</h1>
-      <p className="ink2">One click each. You'll see exactly what Karya can do before you allow it. You can also skip and try with sample data.</p>
-      {!conns ? <Loading /> : <div className="stack">{(conns ?? []).filter((p) => needed.includes(p.id)).map((p) => <div key={p.id} className="card row between">
-        <div><b>{p.name}</b><div className="muted" style={{ fontSize: '.88rem' }}>{p.scopes?.join(' · ') ?? p.keyHelp}</div></div>
-        {p.connection ? <span className="chip ok"><span className="dot" aria-hidden />Connected</span>
-          : p.oauthReady ? <a className="btn sm" href={`/api/oauth/${p.id}/start`}>Sign in with {p.name}</a>
-          : p.id === 'sarvam' ? <span className="chip">Optional · works in demo</span>
-          : <button className="sm" onClick={() => connect(p.id)}>Connect {p.name.split(' ')[0]}</button>}
-      </div>)}</div>}
-      <div className="row"><button className="primary" onClick={finish} disabled={busy}>{busy && <span className="spinner" aria-hidden />}{installed[0]?.templateId === 'voice-to-crm' ? `Try a sample ${industry.note}` : 'Try it with a sample message'}</button></div>
+      <h1 id="s3">Connect the apps these need</h1>
+      <p className="ink2">Live apps connect in one click. Preview apps are coming; you can test everything with sample data now.</p>
+      {!conns ? <Loading /> : rows.length === 0 ? <div className="card"><p style={{ margin: 0 }}>Nothing to connect for these. You can add apps later in Connections.</p></div> : <div className="connrows">{rows.map((p) => {
+        const isLive = live.has(p.id);
+        return <div key={p.id} className="connrow">
+          <span className="ini" aria-hidden>{p.name.charAt(0)}</span>
+          <div className="grow"><b>{p.name.replace(/ \(.*\)$/, '')}</b> <span className={`chip ${isLive ? 'ok' : ''}`}>{isLive ? 'Live' : 'Preview'}</span><div className="muted" style={{ fontSize: '.88rem' }}>{p.scopes?.[0] ?? (isLive ? 'Connects in one click' : 'Coming soon')}</div></div>
+          {p.connection ? <span className="chip ok"><span className="dot" aria-hidden />Connected</span>
+            : !isLive ? <button className="sm ghost" aria-pressed={notify.includes(p.id)} onClick={() => setNotify((n) => (n.includes(p.id) ? n : [...n, p.id]))}>{notify.includes(p.id) ? "We'll email you" : 'Notify me'}</button>
+            : p.oauthReady ? <a className="btn sm" href={`/api/oauth/${p.id}/start`}>Connect</a>
+            : p.id === 'sarvam' ? <span className="chip">Optional · works in demo</span>
+            : <button className="sm" onClick={() => connect(p.id)}>Connect</button>}
+        </div>; })}</div>}
+      <div className="row"><button className="primary" onClick={finish} disabled={busy}>{busy && <span className="spinner" aria-hidden />}{anyConnected ? 'Go to Approvals' : 'Continue with sample data'}</button></div>
     </section>}
-    {step < 2 && <p className="skip-line"><button className="link" onClick={skip} disabled={busy}>Skip for now and see a sample voice note</button></p>}
+    {step < 2 && <p className="skip-line"><button className="link" onClick={skip} disabled={busy || !cat}>Skip for now and see a sample {skipNoun}</button></p>}
   </main></div>;
 }
 
@@ -205,37 +239,50 @@ export function Home({ me }: { me: Me }) {
   const { data: ins } = useApi('/api/insights');
   const { data: aps } = useApi<any[]>('/api/approvals');
   const { data: autos } = useApi<any[]>('/api/automations');
-  const { go } = useRoute();
-  // An automation picked on the website ("Start free with …") opens once setup is done.
-  useEffect(() => { try { const a = sessionStorage.getItem('karya_next_automation'); if (a) { sessionStorage.removeItem('karya_next_automation'); go(`/app/automations/${a}`); } } catch {} }, []);
+  const { data: conns } = useApi<any[]>('/api/connections');
   const h = new Date().getHours();
   const greet = t(h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening');
-  return <>
+  // Numbers only once there is something to count: three zeros on day one look broken.
+  const hasNumbers = !!ins && (ins.hoursSaved > 0 || ins.messagesSent > 0);
+  const needed = new Set((autos ?? []).flatMap((a) => a.providers ?? []));
+  // Only suggest connecting an app that works today (Live); Preview apps can't be connected yet.
+  const toConnect = (conns ?? []).filter((p) => needed.has(p.id) && !p.connection && p.id !== 'webhook' && p.live);
+  const next = !autos ? null : autos.length === 0 ? { text: 'Switch on your first automation.', to: '/app/automations?tab=store', label: 'Open the Store' }
+    : aps?.length ? { text: `Approve your first ${aps[0].context.automation} draft. It takes a few seconds, and Karya learns from any edit.`, to: '/app/approvals', label: 'Open Approvals' }
+    : toConnect.length ? { text: `Connect ${toConnect[0].name.replace(/ \(.*\)$/, '')} so ${autos.find((a) => a.providers?.includes(toConnect[0].id))?.name ?? 'your automations'} can work with real data.`, to: '/app/connections', label: 'Go to Connections' }
+    : { text: 'Add your price list or policies so every draft uses your real facts.', to: '/app/knowledge', label: 'Add to Knowledge' };
+  return <div className="home">
     <div className="page-head"><div><h1>{greet}, {me.user.name.split(' ')[0]}</h1><p>{aps?.length ? `${aps.length} ${aps.length === 1 ? 'draft is' : 'drafts are'} ready for you.` : 'All caught up. Karya is watching your channels.'}</p></div></div>
-    <div className="stats" aria-label="This month">
-      <div className="stat"><div className="n">{ins?.hoursSaved ?? '–'}</div><div className="l">{t('Hours saved')}</div></div>
-      <div className="stat"><div className="n">{aps?.length ?? '–'}</div><div className="l">{t('Waiting for you')}</div></div>
-      <div className="stat"><div className="n">{ins?.messagesSent ?? '–'}</div><div className="l">{t('Messages sent')}</div></div>
-      <div className="stat"><div className="n">{me.byok ? '∞' : me.credits.toLocaleString('en-IN')}</div><div className="l">{me.byok ? 'Using your AI key' : t('AI credits left')}</div></div>
-    </div>
-    <div className="grid2">
-      <section className="card" aria-labelledby="needs"><div className="row between"><h2 id="needs" style={{ margin: 0 }}>Needs you</h2><Link to="/app/approvals">See all</Link></div>
-        {!aps ? <Loading /> : aps.length === 0 ? <p className="muted" style={{ marginTop: 12 }}>Nothing waiting. New drafts appear here as messages arrive.</p> :
-          <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0' }}>{aps.slice(0, 4).map((a) => <li key={a.id} className="sunk"><div className="row between"><b>{a.context.automation}</b><Risk r={a.risk} /></div><div className="ink2" style={{ fontSize: '.92rem', marginTop: 4 }}>{a.context.kind === 'record' && <span className="chip brand" style={{ marginRight: 6 }}>{a.context.speech?.languageName} voice note</span>}{a.context.inbound?.slice(0, 120) || a.draft.slice(0, 120)}</div></li>)}</ul>}
+    {hasNumbers && <div className="stats" aria-label="This month">
+      <div className="stat"><div className="n">{ins.hoursSaved}</div><div className="l">{t('Hours saved')}</div></div>
+      <div className="stat"><div className="n">{ins.messagesSent}</div><div className="l">{t('Messages sent')}</div></div>
+    </div>}
+    <section className="card" aria-labelledby="needs"><div className="row between"><h2 id="needs" style={{ margin: 0 }}>Needs you</h2>{!!aps?.length && <Link to="/app/approvals">See all {aps.length}</Link>}</div>
+      {!aps ? <Loading /> : aps.length === 0 ? <p className="muted" style={{ marginTop: 12 }}>Nothing needs you right now. New drafts appear here.</p> :
+        <ul className="needs">{aps.slice(0, 3).map((a) => <li key={a.id}><Link to="/app/approvals" className="needs-item">
+          <div className="row between"><b>{a.context.automation}</b><span className="row" style={{ gap: 6 }}>{a.context.sample && <span className="chip warn">Sample</span>}<Risk r={a.risk} /></span></div>
+          <div className="needs-io"><div><span className="lbl">Came in</span>{a.context.kind === 'record' && <span className="chip brand" style={{ marginRight: 6 }}>{a.context.speech?.languageName} voice note</span>}{(a.context.inbound || '').slice(0, 140)}</div>
+            <div><span className="lbl">Karya's draft</span>{(a.draft || '').slice(0, 160)}{(a.draft || '').length > 160 ? '…' : ''}</div></div>
+          <span className="needs-go">Review and approve →</span></Link></li>)}</ul>}
+    </section>
+    <div className="grid2" style={{ marginTop: 16 }}>
+      <section className="card" aria-labelledby="autos"><div className="row between"><h2 id="autos" style={{ margin: 0 }}>Switched on</h2><Link to="/app/automations?tab=store">Find more in the Store</Link></div>
+        {!autos ? <Loading /> : autos.length === 0 ? <p className="muted">Nothing yet.</p> : <ul className="rows">{autos.slice(0, 6).map((a) => <li key={a.id}><Link to={`/app/automations/${a.id}`} className="row between" style={{ textDecoration: 'none', color: 'inherit' }}><span><b>{a.name}</b><br /><span className="muted" style={{ fontSize: '.88rem' }}>{a.runs === 0 ? 'No runs yet' : a.runs === 1 ? '1 run' : `${a.runs} runs`} · {LEVELS[a.autonomy].name}</span></span><span className={`chip ${a.status === 'active' ? 'ok' : ''}`}>{a.status === 'active' ? 'On' : 'Paused'}</span></Link></li>)}</ul>}
       </section>
-      <section className="card" aria-labelledby="autos"><div className="row between"><h2 id="autos" style={{ margin: 0 }}>Your automations</h2><Link to="/app/automations">Store</Link></div>
-        {!autos ? <Loading /> : <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0' }}>{autos.slice(0, 5).map((a) => <li key={a.id}><Link to={`/app/automations/${a.id}`} className="row between" style={{ textDecoration: 'none', color: 'inherit' }}><span><b>{a.name}</b><br /><span className="muted" style={{ fontSize: '.88rem' }}>{a.runs} runs · {LEVELS[a.autonomy].name}</span></span><span className={`chip ${a.status === 'active' ? 'ok' : ''}`}>{a.status === 'active' ? 'On' : 'Paused'}</span></Link></li>)}</ul>}
+      <section className="card" aria-labelledby="nx"><h2 id="nx">Next step</h2>
+        {!next ? <Loading /> : <><p>{next.text}</p><Link className="btn" to={next.to}>{next.label}</Link></>}
+        <p className="muted" style={{ fontSize: '.88rem', marginTop: 16 }}>{me.byok ? 'Using your own AI key.' : `${me.credits.toLocaleString('en-IN')} credits left on ${me.workspace.planName}.`}</p>
       </section>
     </div>
     <Ask />
-  </>;
+  </div>;
 }
 
 function Ask() {
   const [q, setQ] = useState(''); const [a, setA] = useState<any>(null); const [busy, setBusy] = useState(false);
   const ask = async (e: React.FormEvent) => { e.preventDefault(); if (!q.trim()) return; setBusy(true); try { setA(await api('/api/ask', { body: { question: q } })); } catch (err: any) { setA({ answer: err.message }); } finally { setBusy(false); } };
   return <section className="card" style={{ marginTop: 16 }} aria-labelledby="ask"><h2 id="ask">Ask your business</h2>
-    <form onSubmit={ask} className="row" style={{ flexWrap: 'nowrap' }}><label htmlFor="q" className="sr-only">Question</label><input id="q" placeholder="e.g. What do we charge for a cleaning?" value={q} onChange={(e) => setQ(e.target.value)} /><button className="primary" disabled={busy}>{busy ? <span className="spinner" aria-hidden /> : 'Ask'}</button></form>
+    <form onSubmit={ask} className="row" style={{ flexWrap: 'nowrap' }}><label htmlFor="q" className="sr-only">Question</label><input id="q" placeholder="Ask about your own facts, e.g. What are our payment terms?" value={q} onChange={(e) => setQ(e.target.value)} /><button className="primary" disabled={busy}>{busy ? <span className="spinner" aria-hidden /> : 'Ask'}</button></form>
     {a && <div className="sunk" style={{ marginTop: 12 }} aria-live="polite">{a.answer}</div>}
   </section>;
 }
@@ -245,6 +292,9 @@ export const LEVELS = [
   { name: 'Suggest only', sub: 'Drafts for you to copy' }, { name: 'Ask first', sub: 'You approve each one' },
   { name: 'Auto-send routine', sub: 'Unclear ones still ask' }, { name: 'Fully automatic', sub: 'Money and deletes still ask' },
 ];
+/** +919876543210 → +91 98765 43210 (display only). */
+export const fmtPhone = (s: string) => (/^\+91\d{10}$/.test(s) ? `+91 ${s.slice(3, 8)} ${s.slice(8)}` : s);
+const fmtPhones = (s: string) => s.replace(/\+91(\d{5})(\d{5})\b/g, '+91 $1 $2');
 const Risk = ({ r }: { r: string }) => <span className={`chip ${r === 'high' ? 'bad' : r === 'check' ? 'warn' : 'ok'}`}>{r === 'high' ? 'Urgent' : r === 'check' ? 'Check' : 'Routine'}</span>;
 const REASONS = ['Wrong facts', 'Wrong tone', "Shouldn't reply", 'Too long', 'Other'];
 
@@ -283,21 +333,22 @@ function ApprovalCard({ a, onDone }: { a: any; onDone: () => void }) {
   };
   const c = a.context;
   return <article className="card ap" aria-labelledby={`h-${a.id}`}>
-    <header className="ap-head"><div className="row" style={{ gap: 8 }}><h3 id={`h-${a.id}`} style={{ margin: 0 }}>{c.automation}</h3><Risk r={a.risk} />{c.channel && <span className="chip">{c.channel}</span>}</div><small>{ago(a.created_at)} · {c.why}</small></header>
+    <header className="ap-head"><div className="row" style={{ gap: 8 }}><h3 id={`h-${a.id}`} style={{ margin: 0 }}>{c.automation}</h3><Risk r={a.risk} />{c.sample && <span className="chip warn">Sample</span>}{c.channel && !['document', 'schedule'].includes(c.channel) && <span className="chip">{c.channel}</span>}</div><small>{ago(a.created_at)} · {c.why}</small></header>
+    {c.sample && <p className="sample-note">This is a sample made from labelled sample data. Try approving or editing it: nothing reaches a real customer. Real ones arrive here the same way.</p>}
     <div className="ap-body">
       <div>
-        <div className="muted" style={{ fontSize: '.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 6 }}>What came in {c.from && <>from <span className="ink2" style={{ textTransform: 'none' }}>{String(c.from)}</span></>}</div>
+        <div className="muted" style={{ fontSize: '.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 6 }}>What came in {c.from && <>from <span className="ink2" style={{ textTransform: 'none' }}>{fmtPhone(String(c.from))}</span></>}</div>
         <div className="sunk ap-in">{c.inbound || <span className="muted">Scheduled run, no inbound message</span>}</div>
         {c.rules?.length > 0 && <p className="muted" style={{ fontSize: '.85rem', marginTop: 10 }}>Rules applied: {c.rules.join(' · ')}</p>}
       </div>
       <div>
         <div className="muted" style={{ fontSize: '.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 6 }}>Karya's draft</div>
         {editing ? <><label htmlFor={`e-${a.id}`} className="sr-only">Edit draft</label><textarea id={`e-${a.id}`} value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 180 }} autoFocus /></> : <div className="ap-draft">{text}</div>}
-        {c.sources?.length > 0 && <p className="muted" style={{ fontSize: '.82rem', marginTop: 8 }}>Based on {c.sources.length} of your facts</p>}
+        {c.sources?.length > 0 && <p className="muted" style={{ fontSize: '.82rem', marginTop: 8 }}>Used {c.sources.length === 1 ? '1 fact' : `${c.sources.length} facts`} from your Brand Card</p>}
       </div>
     </div>
     <footer className="ap-foot">
-      <div className="consequence"><Icon n="send" size={16} /><span><b>Approve will:</b> {c.consequence}</span></div>
+      <div className="consequence"><Icon n="send" size={16} /><span><b>Approve will:</b> {fmtPhones(String(c.consequence ?? ''))}</span></div>
       {rejecting ? <div>
         <div className="reasons" role="group" aria-label="Why reject?">{REASONS.map((r) => <button key={r} className="sm" aria-pressed={reason === r} onClick={() => setReason(r)}>{r}</button>)}</div>
         <label htmlFor={`n-${a.id}`} className="sr-only">Note</label><input id={`n-${a.id}`} placeholder="Anything Karya should know? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />

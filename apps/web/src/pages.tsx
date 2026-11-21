@@ -10,36 +10,43 @@ const Head = ({ title, sub, children }: { title: string; sub?: string; children?
 // ---------- automations ----------
 export function Automations({ onMe }: { onMe: () => void }) {
   const t = useT(); const toast = useToast(); const { go } = useRoute();
-  const { data: cat } = useApi('/api/templates');
+  const qs = new URLSearchParams(location.search);
+  const [q, setQ] = useState(''); const [dq, setDq] = useState('');
+  useEffect(() => { const h = setTimeout(() => setDq(q.trim()), 200); return () => clearTimeout(h); }, [q]);
+  const { data: cat } = useApi<any>(`/api/templates${dq ? `?q=${encodeURIComponent(dq)}` : ''}`, [dq]);
   const { data: mine, reload } = useApi<any[]>('/api/automations');
-  const [filter, setFilter] = useState('All'); const [q, setQ] = useState(''); const [tab, setTab] = useState<'mine' | 'store'>('mine');
+  const [job, setJob] = useState(qs.get('job') ?? 'all');
+  const [tab, setTab] = useState<'mine' | 'store'>(qs.get('tab') === 'store' ? 'store' : 'mine');
   const installedIds = new Set((mine ?? []).map((a) => a.templateId));
   const install = async (id: string) => {
     try { const a = await api('/api/automations', { body: { templateId: id } }); toast({ text: `${a.name} is on. Try it with a sample.` }); reload(); onMe(); go(`/app/automations/${a.id}`); }
     catch (e: any) { toast({ text: e.message, kind: 'bad', action: e.status === 402 ? { label: 'Upgrade', run: () => go('/app/billing') } : undefined }); }
   };
-  const list = (cat?.templates ?? []).filter((x: any) => (filter === 'All' || x.category === filter) && (!q || (x.name + x.outcome).toLowerCase().includes(q.toLowerCase())));
   const showStore = tab === 'store' || (!!mine && mine.length === 0);
+  const pick = (j: string) => { setJob(j); try { history.replaceState(null, '', `/app/automations?tab=store${j === 'all' ? '' : `&job=${j}`}`); } catch {} };
+  const jobs: any[] = cat?.jobs ?? [];
+  const label = (slug: string) => jobs.find((j) => j.slug === slug)?.label ?? 'Behind the scenes';
+  const list: any[] = (cat?.templates ?? []).filter((x: any) => dq || job === 'all' || x.job === job);
+  const groups = dq || job !== 'all' ? [{ key: 'r', title: '', items: list }] : [...jobs.map((j) => ({ key: j.slug, title: j.label, items: j.ids.map((id: string) => list.find((x) => x.id === id)).filter(Boolean) })), { key: 'behind', title: 'Behind the scenes', items: list.filter((x) => x.job === 'behind') }];
+  const Row = ({ x }: { x: any }) => <li className="srow">
+    <div className="grow"><b>{x.name}</b><div className="muted">{x.outcome}</div>
+      <div className="appchips">{x.apps.map((a: any) => <span key={a.id} className={`chip ${a.live ? 'ok' : ''}`}>{a.name} · {a.live ? 'Live' : 'Preview'}</span>)}</div></div>
+    {installedIds.has(x.id) ? <span className="chip ok">On</span> : <button className="sm" onClick={() => install(x.id)} aria-label={`Switch on ${x.name}`}>Switch on</button>}
+  </li>;
   return <>
-    <Head title={t('Automations')} sub="Switch on what you need. Each one has its connectors built in." />
+    <Head title={t('Automations')} sub="Switch on what you need. Each one shows the apps it uses, and asks before doing anything." />
     <div className="filters" role="group" aria-label="View">
       <button aria-pressed={!showStore} onClick={() => setTab('mine')}>Yours ({mine?.length ?? 0})</button>
-      <button aria-pressed={showStore} onClick={() => setTab('store')}>{t('Store')} ({cat?.templates?.length ?? 52})</button>
+      <button aria-pressed={showStore} onClick={() => setTab('store')}>{t('Store')} ({cat ? (dq ? 52 : cat.templates.length) : 52})</button>
     </div>
-    {!showStore ? (!mine ? <Loading /> : <div className="grid">{mine.map((a) => <Link key={a.id} to={`/app/automations/${a.id}`} className="card tpl" style={{ textDecoration: 'none', color: 'inherit' }}>
-      <div className="row between"><span className="chip">{a.category}</span><span className={`chip ${a.status === 'active' ? 'ok' : ''}`}>{a.status === 'active' ? 'On' : 'Paused'}</span></div>
-      <h3>{a.name}</h3><p>{a.outcome}</p>
-      <div className="muted" style={{ fontSize: '.86rem' }}>{a.runs} runs · {LEVELS[a.autonomy].name}{a.eligibleL2 && a.autonomy < 2 ? ' · ready for auto-send' : ''}</div>
-    </Link>)}</div>) : <>
-      <div className="row" style={{ marginBottom: 12 }}><label htmlFor="s" className="sr-only">Search automations</label><input id="s" type="search" placeholder="Search 52 automations: invoice, review, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 460 }} /></div>
-      <div className="filters" role="group" aria-label="Category">{['All', ...(cat?.categories ?? [])].map((c: string) => <button key={c} className="sm" aria-pressed={filter === c} onClick={() => setFilter(c)}>{c}</button>)}</div>
-      {!cat ? <Loading /> : list.length === 0 ? <Empty title="No automation matches that">Try a simpler word, like "email" or "payment".</Empty> :
-        <div className="grid">{list.map((x: any) => <div key={x.id} className="card tpl">
-          <div className="row between"><span className="num">#{x.num}</span><span className="chip">{x.category}</span></div>
-          <h3>{x.name}</h3><p>{x.outcome}</p>
-          <div className="muted" style={{ fontSize: '.82rem' }}>Uses {x.providers.length} app{x.providers.length > 1 ? 's' : ''} · {x.steps} steps</div>
-          {installedIds.has(x.id) ? <span className="chip ok" style={{ alignSelf: 'flex-start' }}>Switched on</span> : <button className="sm primary" onClick={() => install(x.id)} aria-label={`Switch on ${x.name}`}>Switch on</button>}
-        </div>)}</div>}
+    {!showStore ? (!mine ? <Loading /> : <ul className="srows card">{mine.map((a) => <li key={a.id} className="srow"><Link to={`/app/automations/${a.id}`} className="grow" style={{ textDecoration: 'none', color: 'inherit' }}><b>{a.name}</b><div className="muted">{a.outcome}</div>
+      <div className="muted" style={{ fontSize: '.86rem' }}>{a.runs === 0 ? 'No runs yet' : a.runs === 1 ? '1 run' : `${a.runs} runs`} · {LEVELS[a.autonomy].name}{a.eligibleL2 && a.autonomy < 2 ? ' · ready for auto-send' : ''}</div></Link>
+      <span className={`chip ${a.status === 'active' ? 'ok' : ''}`}>{a.status === 'active' ? 'On' : 'Paused'}</span></li>)}</ul>) : <>
+      <div className="field" style={{ maxWidth: 560 }}><label htmlFor="s" className="sr-only">Search automations</label><input id="s" type="search" placeholder="Search: invoice, khata, reviews, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      {!dq && <div className="filters jobchips" role="group" aria-label="Job"><button className="sm" aria-pressed={job === 'all'} onClick={() => pick('all')}>All {cat?.templates?.length ?? 52}</button>{jobs.map((j) => <button key={j.slug} className="sm" aria-pressed={job === j.slug} onClick={() => pick(j.slug)}>{j.label}</button>)}</div>}
+      <p className="sr-only" aria-live="polite">{cat ? `${list.length} result${list.length === 1 ? '' : 's'}` : ''}</p>
+      {!cat ? <Loading /> : list.length === 0 ? <Empty title={`No automation matches "${dq}"`}>Try "invoice", "reviews" or "follow up".</Empty> :
+        groups.filter((g) => g.items.length).map((g) => <section key={g.key} className="sgroup" aria-label={g.title || 'Results'}>{g.title && <h2>{g.title}</h2>}{dq && <p className="muted">{list.length} result{list.length === 1 ? '' : 's'} for "{dq}"</p>}{job !== 'all' && !dq && <h2>{label(job)}</h2>}<ul className="srows card">{g.items.map((x: any) => <Row key={x.id} x={x} />)}</ul></section>)}
     </>}
   </>;
 }

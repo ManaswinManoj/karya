@@ -146,3 +146,45 @@
   addEventListener('resize', drawThreads, { passive: true });
   wideQuery.addEventListener('change', function () { doc.classList.toggle('wide-layout', wide()); drawThreads(); });
 })();
+
+/* Job gallery: vertical tabs on desktop, a chip row on phones. Server-rendered with every job visible;
+   this script turns it into tabs, keeps ?job= in the address, and points every "Start free" at the chosen job. */
+(function () {
+  'use strict';
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.job-tabs [role="tab"]'));
+  if (!tabs.length) return;
+  var panels = tabs.map(function (t) { return document.getElementById(t.getAttribute('aria-controls')); });
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function setIntent(job) {
+    document.querySelectorAll('[data-intent-cta]').forEach(function (a) {
+      try { var u = new URL(a.href, location.href); u.searchParams.set('job', job); u.searchParams.delete('automation'); a.href = u.pathname + u.search; } catch (e) {}
+    });
+    document.querySelectorAll('[data-intent-job]').forEach(function (i) { i.value = job; });
+    try { sessionStorage.setItem('karya_intent', JSON.stringify({ job: job, src: 'home' })); } catch (e) {}
+  }
+  function select(i, opts) {
+    tabs.forEach(function (t, k) {
+      var on = k === i;
+      t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
+      panels[k].classList.toggle('on', on); panels[k].hidden = !on;
+    });
+    var job = tabs[i].getAttribute('data-job');
+    document.documentElement.setAttribute('data-job', job);
+    setIntent(job);
+    if (opts && opts.url) { try { history.replaceState(null, '', location.pathname + '?job=' + job); } catch (e) {} }
+    if (opts && opts.focus) tabs[i].focus();
+    if (matchMedia('(max-width: 899px)').matches) tabs[i].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  }
+  var start = Math.max(0, tabs.findIndex(function (t) { return t.getAttribute('data-job') === document.documentElement.getAttribute('data-job'); }));
+  select(start, {});
+  tabs.forEach(function (t, i) {
+    t.addEventListener('click', function (e) { e.preventDefault(); select(i, { url: true }); });
+    t.addEventListener('keydown', function (e) {
+      var k = e.key, n = tabs.length, to = -1;
+      if (k === 'ArrowDown' || k === 'ArrowRight') to = (i + 1) % n;
+      else if (k === 'ArrowUp' || k === 'ArrowLeft') to = (i - 1 + n) % n;
+      else if (k === 'Home') to = 0; else if (k === 'End') to = n - 1;
+      if (to >= 0) { e.preventDefault(); select(to, { url: true, focus: true }); }
+    });
+  });
+})();

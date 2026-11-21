@@ -133,3 +133,79 @@ export const INDUSTRIES: Industry[] = [
       { q: 'Which ticket fields can Karya fill?', a: 'The support preset fills customer name, phone, issue, priority and a one-line summary. You can add your own fields and map them to your CRM\'s field names.' },
     ] },
 ];
+
+// ---------- job hubs (/automations/<job>): titles and answer-first leads from the SEO/GEO plan ----------
+export const HUBS: Record<string, { title: string; lead: string; faq: Faq[] }> = {
+  'get-paid': {
+    title: 'Get paid on time: payment and invoice automation | Karya',
+    lead: 'Karya drafts WhatsApp payment reminders, GST-ready invoices and expense entries for Indian small businesses, and nothing goes out until you approve it.',
+    faq: [
+      { q: 'Can Karya send payment reminders on WhatsApp?', a: 'Yes. Karya drafts a polite reminder with the invoice number, amount and due date, and sends it on WhatsApp after you approve it. If there is no reply, it drafts a shorter second reminder a few days later, again for your approval. The WhatsApp Business connection is in Preview, so today you can set it up and test it with sample data.' },
+      { q: 'Does it work with Tally or Zoho Books?', a: 'Tally and Zoho Books connections are in Preview. Until they are live, Karya works from the outstanding list or khata you already keep: paste it, upload it, or send it from any tool through a webhook.' },
+      { q: 'Will reminders sound rude to my customers?', a: 'No. Reminders are written in your brand voice and are told never to threaten. You see every one before it goes, and you can edit the wording once so Karya learns your tone.' },
+    ],
+  },
+  leads: {
+    title: 'Lead follow-up automation for small businesses | Karya',
+    lead: 'Karya follows up with every enquiry, scores new leads and keeps your CRM up to date, so no lead goes cold while you are busy.',
+    faq: [
+      { q: 'How fast does Karya follow up with a new lead?', a: 'It drafts the first follow-up as soon as a lead goes quiet for the number of days you choose, and the draft waits for your approval. You can let routine follow-ups send on their own after 20 approvals with few edits.' },
+      { q: 'Which CRMs does it update?', a: 'Zoho CRM and HubSpot connect live with one sign-in. Any other CRM works through a webhook from Zapier, Make, n8n or your own system.' },
+      { q: 'Can it read WhatsApp voice notes?', a: 'Yes. Voice Note to CRM transcribes voice notes in 22 Indian languages, translates them and fills your CRM fields. See /voice-notes-to-crm for how it works.' },
+    ],
+  },
+  replies: {
+    title: 'Customer reply automation for small businesses | Karya',
+    lead: 'Karya drafts replies to customer emails, booking requests and support questions using only your own facts, and you approve each one before it is sent.',
+    faq: [
+      { q: 'Does Karya reply on its own?', a: 'Not at first. Every reply waits in your Approvals inbox. After 20 approvals with under 10% edits you can let routine replies send on their own, and one rejection moves it back to asking first.' },
+      { q: 'Where do the facts in a reply come from?', a: 'From your Brand Card and the documents you add: prices, timings, policies. Every number in a reply must appear in your own facts, so Karya does not make up prices or dates.' },
+      { q: 'Can it book appointments?', a: 'Yes. Appointment Scheduler reads booking requests, offers slots and drafts the confirmation for your approval. Google Calendar is in Preview.' },
+    ],
+  },
+  orders: {
+    title: 'Order and stock automation for small businesses | Karya',
+    lead: 'Karya turns incoming orders into records, warns you before stock runs out and keeps customers updated on delivery.',
+    faq: [
+      { q: 'Can Karya take orders from WhatsApp messages?', a: 'Yes. Order Processing pulls the customer, items, amount and payment mode out of the message, adds a row to your sheet and tells you. Shopify and WhatsApp Business connections are in Preview.' },
+      { q: 'How does the low-stock warning work?', a: 'Inventory Monitor checks your stock list on a schedule and tells you which items will run out first, so you can reorder in time.' },
+      { q: 'Does it update customers on delivery?', a: 'Shipping Automation drafts tracking updates for your approval and can send them once you allow it.' },
+    ],
+  },
+  marketing: {
+    title: 'Review and marketing automation for small business | Karya',
+    lead: 'Karya drafts replies to Google reviews, plans social posts and email offers, and watches competitor prices, with your approval on everything.',
+    faq: [
+      { q: 'Can Karya reply to Google reviews?', a: 'Yes. Review Manager drafts a reply to every new review in your brand voice, apologising and offering a fix for bad ones. You approve before it is posted.' },
+      { q: 'Does it post to social media without me?', a: 'No. Posts are drafted and scheduled only after you approve them.' },
+      { q: 'How does price monitoring work?', a: 'Competitor Monitor and Price Monitoring read the public pages you choose on a schedule and tell you when a price or offer changes.' },
+    ],
+  },
+  paperwork: {
+    title: 'Paperwork and data entry automation | Karya',
+    lead: 'Karya pulls data from invoices, forms and documents, sorts files, checks contracts and writes meeting notes, so the paperwork leaves your desk.',
+    faq: [
+      { q: 'Which documents can Karya read?', a: 'Emails, PDFs, forms, contracts and meeting recordings. It pulls out the details you need and adds them to your sheet or folder after your approval.' },
+      { q: 'Does it read Indian languages?', a: 'Language Translator handles English and Indian languages, and Transcription turns recordings in 22 Indian languages into text.' },
+      { q: 'Where does extracted data go?', a: 'To a Google Sheet, a folder or your CRM, whichever you connect. Google Sheets and Drive are in Preview; a webhook works today.' },
+    ],
+  },
+  staff: {
+    title: 'Hiring and staff automation for small businesses | Karya',
+    lead: 'Karya shortlists candidates, schedules interviews, onboards new staff and collects timesheets, and you decide on every step.',
+    faq: [
+      { q: 'How does Karya shortlist candidates?', a: 'Job Application Screener reads each application, scores the fit against your job description, adds it to your sheet and tells you. You decide who to call.' },
+      { q: 'Does it decide who gets hired?', a: 'No. It only sorts and summarises. Every decision about a person is yours.' },
+      { q: 'Can staff submit timesheets on WhatsApp?', a: 'Timesheet Collector reminds staff every Friday and collects the replies into your sheet. WhatsApp Business is in Preview.' },
+    ],
+  },
+  numbers: {
+    title: 'Automated business reports for small businesses | Karya',
+    lead: 'Karya writes you a plain-language weekly report on your sales, customers and projects, so you know your numbers without opening a spreadsheet.',
+    faq: [
+      { q: 'What goes into the weekly report?', a: 'Revenue, new leads, overdue invoices and anything unusual, with one recommended next step. You choose which sources it reads.' },
+      { q: 'Where does the data come from?', a: 'From the apps you connect, such as your CRM and sheets, and from Karya\'s own run history.' },
+      { q: 'Can I get it on WhatsApp or email?', a: 'Yes. Reports arrive in Karya and as a notification on the channel you choose.' },
+    ],
+  },
+};
