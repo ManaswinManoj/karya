@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { api, Router, useRoute, LangProvider, Toasts, Loading } from './lib.tsx';
-import { Landing, Login, Signup, NotFound } from './public.tsx';
+import { Login, Signup, NotFound } from './public.tsx';
 import { Shell, Onboarding, Home, Approvals, More, usePending, type Me } from './app.tsx';
 import { Automations, AutomationDetail, Connections, Brand, Knowledge, Activity, RunDetail, Insights, Billing, Settings, Admin } from './pages.tsx';
 
@@ -15,14 +15,15 @@ function App() {
   const p = path.split('?')[0];
 
   useEffect(() => {
-    const titles: Record<string, string> = { '/': 'Karya: AI automations for your business', '/login': 'Sign in · Karya', '/signup': 'Start free · Karya' };
+    const titles: Record<string, string> = { '/login': 'Sign in · Karya', '/signup': 'Start free · Karya' };
     document.title = titles[p] ?? `${(p.split('/')[2] ?? 'home').replace(/^\w/, (c) => c.toUpperCase())} · Karya`;
     document.getElementById('main')?.focus?.({ preventScroll: true });
   }, [p]);
 
   if (me === undefined) return <Loading />;
   const authed = () => loadMe().then(() => go('/app'));
-  if (p === '/') return <Landing />;
+  // The public website at / is static HTML served by the API server, not part of this app.
+  if (p === '/') { location.href = '/'; return null; }
   if (p === '/login') return me ? (go('/app'), null) : <Login onAuthed={authed} />;
   if (p === '/signup') return me ? (go('/app'), null) : <Signup onAuthed={authed} />;
   if (!p.startsWith('/app')) return <NotFound />;
@@ -47,7 +48,7 @@ function App() {
       default: return <NotFound />;
     }
   })();
-  const signOut = async () => { await api('/api/auth/logout', { body: {} }).catch(() => {}); setMe(null); go('/'); };
+  const signOut = async () => { await api('/api/auth/logout', { body: {} }).catch(() => {}); setMe(null); location.href = '/'; };
   return <Shell me={me} pending={pending.n} onSignOut={signOut}><div key={p}>{page}</div></Shell>;
 }
 

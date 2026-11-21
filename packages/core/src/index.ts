@@ -11,3 +11,4 @@ export * from './templates.ts';
 export * from './speech.ts';
 export * from './fieldmap.ts';
 export * from './crm.ts';
+export * from './demo.ts';

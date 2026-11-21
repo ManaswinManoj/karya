@@ -2,7 +2,8 @@
 
 One platform that runs **52 AI automations** for a small business: replies, leads, follow-ups, invoices, payment reminders, reviews, bookings, reports and more. Karya drafts in the owner's own brand voice from their real facts. The owner approves with one tap, and Karya learns from every edit.
 
-- **Website → web app**: marketing site, signup, a 3-step onboarding (Brand Scan → goal → connect apps → first draft), and the full app.
+- **Public website built for search and AI answers**: 64 server-rendered pages (a live-demo homepage, a Voice-notes-to-CRM pillar, 5 industry pages, a page for each of the 51 automations, pricing, FAQ, integrations, security) with structured data, sitemap, robots.txt that welcomes AI search crawlers, llms.txt, and an audit that fails the build on any SEO problem. See `docs/SEO.md`.
+- **Website → web app**: signup, a 3-step onboarding (Brand Scan → goal → connect apps → first draft), and the full app.
 - **BYOK + platform credits**: use Karya's AI credits, or save your own Anthropic/OpenAI key and pay the provider directly. Plans, limits and credits are enforced server-side, and the admin console manages tenants.
 - **Connectors + MCP**: 26 apps. **Zoho CRM and HubSpot connect for real**: the customer clicks *Sign in with Zoho* and approves, and Karya reads their CRM's own fields. The rest connect with an API key (with "where to find it" help) or as a demo. There's also a webhook per automation, an MCP server per workspace (Claude, ChatGPT, Cursor), and an A2A agent card.
 - **Agent patterns**: chains with checks, routing, steps that truly run in parallel, an **Orchestrator** that reads a message and hands it to the right installed automations, draft → check → redo loops, and human approval on anything risky.
@@ -18,6 +19,7 @@ Requires **Node 22.18+** and **ffmpeg** (for real audio). There are no other run
 ```bash
 npm install            # dev only: typescript for typecheck
 npm run build:web      # builds the React app into apps/web/dist
+npm run build:site     # builds the public website into apps/site/dist (0.2s)
 KARYA_MASTER_KEY=$(openssl rand -hex 32) npm start
 # open http://localhost:8787
 ```
@@ -35,13 +37,15 @@ With no AI keys set, Karya runs in **demo mode**. A deterministic local model ex
 | `SARVAM_API_KEY` | Platform key for Indian-language speech (workspaces can connect their own instead) |
 | `KARYA_FILES` | Where voice notes are stored (default `data/files`); deleted after each workspace's retention (default 90 days) |
 | `PORT` | Default 8787 |
+| `SITE_CONTACT_EMAIL`, `INDEXNOW_KEY`, `SITE_BLOCK_AI_TRAINING` | Public website: contact address, IndexNow key (`npm run seo:indexnow`), and blocking AI *training* crawlers (search crawlers stay allowed) |
 
 ## Test it
 
 ```bash
-npm test               # 68 unit + API tests (incl. live-CRM flows against a fake Zoho/HubSpot and 2 worker processes on one database) (policy, harness, engine, all 51 templates end to end, tenant isolation, MCP, SSRF guard…)
+npm test               # 72 tests: builds the site, then unit + API + site-audit tests (incl. live-CRM flows against a fake Zoho/HubSpot and 2 worker processes on one database) (policy, harness, engine, all 51 templates end to end, tenant isolation, MCP, SSRF guard…)
 npm run typecheck      # strict tsc for core, API and web
-npm start & npm run test:e2e   # Playwright journey in Chrome: 23 steps, desktop + mobile, axe-core on 27 screens
+npm run audit:site     # OpenSEO-style audit of every public page (0 critical, 0 warnings)
+npm start & npm run test:e2e   # Playwright journey in Chrome: 27 steps, desktop + mobile, axe-core on 31 screens
 ```
 
 Screenshots from the last run are in `e2e/screenshots/`, and the accessibility results are in `e2e/results.json`.
@@ -52,9 +56,11 @@ Screenshots from the last run are in `e2e/screenshots/`, and the accessibility r
 packages/core     engine, policy, harness (context compiler, checks, stop rules), LLM gateway, connectors,
                   brand learning, BM25 knowledge, 51 templates, plans and credits
 apps/api          HTTP server, auth, run worker, approvals, MCP, webhooks, admin, SQLite schema
-apps/web          React app (Vite): marketing, onboarding, 14 app screens, EN/HI
+apps/site         public website generator (static HTML from the product's own data), audit, IndexNow,
+                  scroll-craft brief + fingerprint, unedited scroll-craft engine
+apps/web          React app (Vite): signup, onboarding, 14 app screens, EN/HI
 e2e               browser journey + screenshots + axe results
-docs              ARCHITECTURE.md, REVIEW.md (UX/CX + security review, test evidence)
+docs              ARCHITECTURE.md, REVIEW.md (UX/CX + security review, test evidence), SEO.md
 .claude           project guidance for Claude Code (ECC reviewers + Ponytail rules)
 ```
 

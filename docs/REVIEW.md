@@ -6,13 +6,24 @@ The review was run with the ECC reviewer checklists (security-review, typescript
 
 | Suite | Result |
 |---|---|
-| All unit + API tests (core, voice, CRM, orchestration, team, scale, tenancy, security) | **68 / 68 pass**, stable over repeated full runs |
-| Strict TypeScript (core + API + web) | 0 errors |
-| Browser journey in Chrome (desktop 1366×900 + mobile 390×844) | **23 / 23 steps pass** |
-| axe-core (WCAG 2.1 AA + best practice), 27 screens | **0 serious / critical** |
+| All unit + API + site tests (core, voice, CRM, orchestration, team, scale, tenancy, security, SEO audit) | **72 / 72 pass** |
+| Site audit (OpenSEO checks + AI-crawler access + scroll-craft copy rules), 64 pages | **0 critical, 0 warnings** |
+| axe-core on every public page at 1280px and 390px (128 page loads) | **0 violations** |
+| Strict TypeScript (core + API + site + web) | 0 errors |
+| Browser journey in Chrome (desktop 1366×900 + mobile 390×844) | **27 / 27 steps pass** |
+| axe-core (WCAG 2.1 AA + best practice), 31 screens | **0 serious / critical** |
 | `docker compose config` for the Oracle deploy | valid (the image build itself wasn't run here: no Docker daemon in this sandbox) |
 | Mobile horizontal overflow | none |
-| JavaScript exceptions | none (the 7 console entries are the intentional 4xx responses from negative tests) |
+| JavaScript exceptions | none (the 8 console entries are the intentional 4xx responses from negative tests, incl. the 404 page check) |
+
+## Round 4: the public website (scroll-craft + open-seo)
+
+The React landing page was replaced by a generated static site served by the same server. Design followed scroll-craft's process end to end (`apps/site/BRIEF.md`, `apps/site/FINGERPRINTS.md`); SEO, AEO and GEO followed open-seo's audit and AI-visibility methods (`docs/SEO.md`).
+
+- **Homepage = the product working.** Grammar "Live surface": a pinned act where a real Tamil voice note (output of the real engine on labelled sample data) flips sentence by sentence into English while a thread draws to each CRM field it filled, then the checks run and it waits for approval. Hindi and Telugu samples switch in place. No fake dashboards, no invented numbers.
+- **Phone and reduced motion** get the same content without the pin: sentences flip as they cross the screen, or are shown complete.
+- **Bugs found in the verify step and fixed:** a `.stage` class collision that pushed the approve button off screen; the stage-rule check naming the wrong rule (it now names the rule that actually matched); right-edge clipping on phones; not-yet-revealed text sitting at 16% opacity (failed contrast; now hidden until revealed, labels stay readable); an invalid `<dl>` child; meta descriptions cut off mid-sentence; a sample reply that didn't answer the customer's question.
+- **Signed-in app** is `noindex`; `/` always serves the static homepage; sign-out lands there; the homepage email carries into signup.
 
 ## Round 3: the AI agent patterns, real CRMs, free hosting, onboarding
 

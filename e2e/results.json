@@ -1,6 +1,10 @@
 {
   "steps": [
-    "Landing page shows hero, 52 automations and 4 plans",
+    "Homepage live demo: Tamil voice note flips to English and fills the CRM record as you scroll",
+    "Switching the sample loads the Hindi clinic voice note",
+    "Public pages (automations hub, voice-notes pillar, pricing, industry) pass axe",
+    "Unknown URLs get a real 404 page",
+    "Homepage email carries into the signup form",
     "Signup shows a clear error, then creates the account",
     "Brand Scan builds a Brand Card and a sample reply in the owner's voice",
     "Goal picks 3 automations; Gmail connects in one click",
@@ -26,6 +30,10 @@
   ],
   "axe": {
     "landing": [],
+    "site-automations": [],
+    "site-voice-notes-to-crm": [],
+    "site-pricing": [],
+    "site-industries-real-estate": [],
     "signup": [],
     "onboarding-1": [],
     "onboarding-2": [],
@@ -37,7 +45,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_tjLI6snWDY8m"
+          "#h-ap_8-h28xsCt5Kb"
         ]
       }
     ],
@@ -102,7 +110,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_ffhtGa0PvLAk"
+          "#h-ap_t9wIobliEz3q"
         ]
       }
     ],
@@ -115,7 +123,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_ffhtGa0PvLAk"
+          "#h-ap_t9wIobliEz3q"
         ]
       }
     ],
@@ -124,6 +132,7 @@
     "join-team": []
   },
   "console_errors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
     "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
     "Failed to load resource: the server responded with a status of 400 (Bad Request)",
     "Failed to load resource: the server responded with a status of 402 (Payment Required)",

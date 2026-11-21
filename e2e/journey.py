@@ -48,15 +48,26 @@ with sync_playwright() as p:
 
     # ---------- marketing ----------
     page.goto(BASE + "/")
-    expect(page.get_by_role("heading", level=1)).to_contain_text("answering itself")
-    expect(page.locator(".price")).to_have_count(4)
-    shot(page, "01-landing-desktop"); axe(page, "landing"); step("Landing page shows hero, 52 automations and 4 plans")
+    expect(page.get_by_role("heading", level=1)).to_contain_text("CRM records out")
+    expect(page.locator(".sentences li")).to_have_count(6)
+    page.mouse.wheel(0, 2600); page.wait_for_timeout(600)
+    expect(page.locator(".sentences li.flipped").first).to_be_visible()
+    expect(page.locator("[data-approve]").first).to_be_visible()
+    shot(page, "01-landing-desktop", full=False); axe(page, "landing"); step("Homepage live demo: Tamil voice note flips to English and fills the CRM record as you scroll")
+    page.get_by_role("button", name="Priya Sharma").click()
+    expect(page.locator("[data-surface]")).to_have_attribute("data-sample", "hi"); step("Switching the sample loads the Hindi clinic voice note")
+    for path, h1 in [("/automations", "automations"), ("/voice-notes-to-crm", "voice"), ("/pricing", "Pricing"), ("/industries/real-estate", "")]:
+        page.goto(BASE + path); expect(page.locator("h1")).to_have_count(1); axe(page, "site" + path.replace("/", "-"))
+    step("Public pages (automations hub, voice-notes pillar, pricing, industry) pass axe")
+    page.goto(BASE + "/no-such-page"); expect(page.locator("h1")).to_be_visible(); step("Unknown URLs get a real 404 page")
 
     # ---------- signup validation ----------
-    page.get_by_role("link", name="Start free").first.click()
+    page.goto(BASE + "/")
+    page.locator("#start input[type=email]").fill("asha@sharmadental.in")
+    page.locator("#start").get_by_role("button", name="Start free").click()
+    expect(page.get_by_label("Work email")).to_have_value("asha@sharmadental.in"); step("Homepage email carries into the signup form")
     page.get_by_label("Your name").fill("Asha Sharma")
     page.get_by_label("Business name").fill("Sharma Dental Clinic")
-    page.get_by_label("Work email").fill("asha@sharmadental.in")
     page.get_by_label("Password").fill("short")
     page.get_by_role("button", name="Create account").click()
     expect(page.get_by_role("alert")).to_contain_text("at least 8")
@@ -258,7 +269,7 @@ with sync_playwright() as p:
     m = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, bypass_csp=True, storage_state=ctx.storage_state())
     mp = m.new_page()
     mp.on("pageerror", lambda e: results["console_errors"].append("mobile: " + str(e)))
-    mp.goto(BASE + "/"); shot(mp, "21-landing-mobile"); axe(mp, "landing-mobile")
+    mp.goto(BASE + "/"); shot(mp, "21-landing-mobile", full=False); axe(mp, "landing-mobile")
     mp.goto(BASE + "/app"); expect(mp.locator("nav.tabbar")).to_be_visible(); shot(mp, "22-home-mobile"); axe(mp, "home-mobile")
     mp.locator("nav.tabbar").get_by_role("link", name="Approvals").click(); mp.wait_for_load_state("networkidle"); shot(mp, "23-approvals-mobile"); axe(mp, "approvals-mobile")
     mp.locator("nav.tabbar").get_by_role("link", name="More").click(); shot(mp, "24-more-mobile")
@@ -271,6 +282,7 @@ with sync_playwright() as p:
 
     # ---------- sign out and protected routes ----------
     page.get_by_role("button", name="Sign out").click()
+    page.wait_for_url(BASE + "/"); expect(page.locator(".live h1")).to_be_visible()  # sign-out lands on the public homepage
     page.goto(BASE + "/app/approvals")
     expect(page.get_by_role("heading", name="Welcome back")).to_be_visible()
     step("Sign out; protected pages redirect to sign in")

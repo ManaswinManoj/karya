@@ -617,15 +617,69 @@ async function readBody(req: IncomingMessage): Promise<any> {
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { throw new HttpError(400, 'body must be JSON'); }
 }
 
-function serveStatic(path: string, res: ServerResponse): boolean {
-  if (!existsSync(WEB_DIST)) return false;
-  const safe = normalize(path).replace(/^(\.\.[/\\])+/, '');
-  let file = join(WEB_DIST, safe);
-  if (!file.startsWith(WEB_DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(WEB_DIST, 'index.html');
-  const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
-  res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': types[extname(file)] ?? 'application/octet-stream', 'cache-control': file.endsWith('index.html') ? 'no-cache' : 'public, max-age=31536000, immutable' });
-  res.end(readFileSync(file));
-  return true;
+// ---------- public website + web app ----------
+// The marketing site is static, server-rendered HTML (apps/site/dist) so search engines and AI crawlers read it
+// without JavaScript. The signed-in app is the React build (apps/web/dist) and is never indexed.
+const SITE_DIST = join(import.meta.dirname, '../../site/dist');
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8' };
+const SPA = (p: string) => p === '/login' || p === '/signup' || p === '/app' || p.startsWith('/app/');
+const REDIRECTS: Record<string, string> = { '/automations/voice-to-crm': '/voice-notes-to-crm', '/index.html': '/', '/home': '/' };
+const textCache = new Map<string, Buffer>();
+
+/** Public origin for canonical URLs: KARYA_PUBLIC_URL in production; the request's host only in development. */
+export function siteOrigin(req: IncomingMessage): string {
+  if (process.env.KARYA_PUBLIC_URL) return process.env.KARYA_PUBLIC_URL.replace(/\/$/, '');
+  const host = String(req.headers.host ?? 'localhost').replace(/[^\w.:-]/g, '');
+  return `http://${host}`;
+}
+
+function inside(root: string, path: string): string | null {
+  const file = join(root, normalize(path));
+  return file.startsWith(root) ? file : null;
+}
+
+function sendFile(res: ServerResponse, req: IncomingMessage, file: string, status = 200, cache = 'public, max-age=300') {
+  const type = TYPES[extname(file)] ?? 'application/octet-stream';
+  let body: Buffer = readFileSync(file) as Buffer;
+  if (/^(text|application\/(xml|json))/.test(type) && file.startsWith(SITE_DIST)) {
+    const origin = siteOrigin(req);
+    const key = `${origin}|${file}|${statSync(file).mtimeMs}`;
+    body = textCache.get(key) ?? (() => { const b = Buffer.from(body.toString('utf8').replaceAll('__ORIGIN__', origin)); if (textCache.size > 500) textCache.clear(); textCache.set(key, b); return b; })();
+  }
+  res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, 'cache-control': cache, 'content-length': body.length });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+function redirect301(res: ServerResponse, to: string) {
+  res.writeHead(301, { ...SECURITY_HEADERS, location: to, 'cache-control': 'public, max-age=86400' });
+  res.end();
+}
+
+function serveStatic(path: string, req: IncomingMessage, res: ServerResponse): boolean {
+  // IndexNow ownership file: /<key>.txt containing the key (only when INDEXNOW_KEY is set).
+  const key = process.env.INDEXNOW_KEY;
+  if (key && /^[a-zA-Z0-9-]{8,128}$/.test(key) && path === `/${key}.txt`) { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(key); return true; }
+  if (REDIRECTS[path]) { redirect301(res, REDIRECTS[path]); return true; }
+  if (path.length > 1 && path.endsWith('/')) { redirect301(res, path.replace(/\/+$/, '') || '/'); return true; }
+  // Web app (React): its own hashed assets, and the shell for app routes (marked noindex in its index.html).
+  if (existsSync(WEB_DIST)) {
+    if (path.startsWith('/assets/')) { const f = inside(WEB_DIST, path); if (f && existsSync(f) && statSync(f).isFile()) { sendFile(res, req, f, 200, 'public, max-age=31536000, immutable'); return true; } }
+    if (SPA(path)) { sendFile(res, req, join(WEB_DIST, 'index.html'), 200, 'no-cache'); return true; }
+    if (['/favicon.svg', '/manifest.webmanifest'].includes(path)) { sendFile(res, req, join(WEB_DIST, path)); return true; }
+  }
+  if (!existsSync(SITE_DIST)) return false;
+  if (path.startsWith('/s/')) {
+    const f = inside(SITE_DIST, path);
+    if (f && existsSync(f) && statSync(f).isFile()) { sendFile(res, req, f, 200, /\.[0-9a-f]{10}\.|\/fonts\//.test(path) ? 'public, max-age=31536000, immutable' : 'public, max-age=86400'); return true; }
+  }
+  const page = inside(SITE_DIST, path === '/' ? '/index.html' : `${path}/index.html`);
+  if (page && existsSync(page)) { sendFile(res, req, page); return true; }
+  const file = inside(SITE_DIST, path);
+  if (file && /\.(txt|xml)$/.test(path) && existsSync(file) && statSync(file).isFile() && !path.includes('/s/')) { sendFile(res, req, file, 200, 'public, max-age=3600'); return true; }
+  // A real 404 (not a soft 404): search engines drop the URL instead of indexing an empty page.
+  const nf = join(SITE_DIST, '404.html');
+  if (existsSync(nf)) { sendFile(res, req, nf, 404, 'no-cache'); return true; }
+  return false;
 }
 
 export function makeServer(db: DB) {
@@ -639,7 +693,7 @@ export function makeServer(db: DB) {
       if (url.pathname.startsWith('/mcp/')) return await handleMcp(db, req, res, url.pathname.split('/')[2], await readBody(req));
       const m = match(req.method ?? 'GET', url.pathname);
       if (!m) {
-        if (req.method === 'GET' && !url.pathname.startsWith('/api/') && serveStatic(url.pathname, res)) return;
+        if ((req.method === 'GET' || req.method === 'HEAD') && !url.pathname.startsWith('/api/') && serveStatic(url.pathname, req, res)) return;
         return send(404, { error: 'not found' });
       }
       const ip = clientIp(req);
