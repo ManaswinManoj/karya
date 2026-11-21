@@ -4,7 +4,10 @@ One platform that runs **52 AI automations** for a small business: replies, lead
 
 - **Website → web app**: marketing site, signup, a 3-step onboarding (Brand Scan → goal → connect apps → first draft), and the full app.
 - **BYOK + platform credits**: use Karya's AI credits, or save your own Anthropic/OpenAI key and pay the provider directly. Plans, limits and credits are enforced server-side, and the admin console manages tenants.
-- **Connectors + MCP**: 25 apps (OAuth or API key with "where to find it" help), a webhook per automation, an MCP server per workspace (Claude, ChatGPT, Cursor), and an A2A agent card.
+- **Connectors + MCP**: 26 apps. **Zoho CRM and HubSpot connect for real**: the customer clicks *Sign in with Zoho* and approves, and Karya reads their CRM's own fields. The rest connect with an API key (with "where to find it" help) or as a demo. There's also a webhook per automation, an MCP server per workspace (Claude, ChatGPT, Cursor), and an A2A agent card.
+- **Agent patterns**: chains with checks, routing, steps that truly run in parallel, an **Orchestrator** that reads a message and hands it to the right installed automations, draft → check → redo loops, and human approval on anything risky.
+- **Teams**: owners invite teammates with a one-time link. Teammates handle approvals; only owners manage billing and the team.
+- **Runs on free hosting**: an Oracle Cloud Always Free Arm VM behind Cloudflare (Tunnel, R2, WAF). See `deploy/DEPLOY.md`.
 - **Voice Note to CRM** (new, #52): a customer sends a voice note in Tamil, Hindi, Telugu or any of 22 Indian languages. Karya transcribes it in the original language, translates it to English, fills the business's own CRM fields, and saves a lead, deal, ticket, order or appointment after one tap. See "Voice Note to CRM" below.
 - **Safe by design**: a Policy Engine sits in front of every action. Money and deletes always need a human. Discounts above the limit are denied. Runs started by outside content can only reply inside the conversation. Every number in a reply must be grounded in your facts.
 
@@ -36,9 +39,9 @@ With no AI keys set, Karya runs in **demo mode**. A deterministic local model ex
 ## Test it
 
 ```bash
-npm test               # 47 unit + API tests (policy, harness, engine, all 51 templates end to end, tenant isolation, MCP, SSRF guard…)
+npm test               # 68 unit + API tests (incl. live-CRM flows against a fake Zoho/HubSpot and 2 worker processes on one database) (policy, harness, engine, all 51 templates end to end, tenant isolation, MCP, SSRF guard…)
 npm run typecheck      # strict tsc for core, API and web
-npm start & npm run test:e2e   # Playwright journey in Chrome: 20 steps, desktop + mobile, axe-core on 24 screens
+npm start & npm run test:e2e   # Playwright journey in Chrome: 23 steps, desktop + mobile, axe-core on 27 screens
 ```
 
 Screenshots from the last run are in `e2e/screenshots/`, and the accessibility results are in `e2e/results.json`.
@@ -76,17 +79,34 @@ voice note (WhatsApp / call recording / upload / mic / webhook with audioUrl, au
 - **Plans.** Voice notes are included on Growth and above. On Trial they run as test runs.
 - **Demo mode.** With no Sarvam key, the sample voice notes (Tamil, Hindi, Telugu) and any uploaded audio produce realistic demo transcripts, so the whole flow can be shown offline.
 
+## Deploy (Oracle free + Cloudflare)
+
+```bash
+cp .env.example .env     # fill it in
+cd deploy && docker compose --env-file ../.env up -d --build
+```
+
+This starts:
+- 1 web process (it only queues work);
+- 2 worker processes, which claim runs atomically and run 8 at a time each;
+- Litestream, which continuously backs the database up to R2;
+- Cloudflare Tunnel, so the VM needs no open ports.
+
+Voice notes go to R2 (or Oracle Object Storage). Full step-by-step guide, sizing and capacity: `deploy/DEPLOY.md`.
+
 ## What's real and what's demo
 
 **Real:**
 - engine, policy, approvals, learning, credits, encryption, tenant isolation;
 - voice notes: audio storage and retention, ffmpeg conversion and chunking, the Sarvam transcribe and translate calls (once a key is set), field maps, record approvals, and the webhook destination;
 - MCP, webhooks, SSRF-guarded web reading;
+- **Zoho CRM and HubSpot**: OAuth sign-in (Zoho in every data centre), token refresh, reading the CRM's fields, finding an existing customer by phone or email, then updating it or creating a new record. This needs your Zoho/HubSpot app's client ID and secret in `.env`; without them these two run as demo.
+- the orchestrator's hand-offs, truly parallel steps, team invites, multi-process workers, R2/OCI storage, Litestream backups;
 - Slack webhook and generic `http.post` adapters;
 - Anthropic and OpenAI calls when keys are set.
 
 **Demo:**
-- OAuth apps (Gmail, WhatsApp, Zoho, …) connect a demo account, and their sends go to an outbox you can see in each run. Going live means registering your OAuth apps (Nango is recommended; see `docs/ARCHITECTURE.md`) and adding each adapter behind the same `executeAction` interface.
+- Other OAuth apps (Gmail, Outlook, WhatsApp, Google Sheets, Shopify, …) connect a demo account, and their sends go to an outbox you can see in each run. Going live means registering your OAuth apps (Nango is recommended; see `docs/ARCHITECTURE.md`) and adding each adapter behind the same `executeAction` interface.
 - Plan changes don't take payment. Wire Razorpay/Stripe checkout first, then let their webhook call the plan change.
 
 See `docs/REVIEW.md` for the go-live checklist.

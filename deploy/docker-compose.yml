@@ -1,0 +1,57 @@
+# Karya on one Oracle Cloud Always Free Arm VM (2 OCPU / 12 GB), behind Cloudflare.
+# No ports are opened on the VM: Cloudflare Tunnel connects outwards and Cloudflare serves the public HTTPS.
+#   web       HTTP API + web app (queues runs, never processes them)
+#   worker    runs automations; 2 processes x 8 runs at a time
+#   litestream continuous backup of the database to Cloudflare R2
+#   cloudflared Cloudflare Tunnel
+# Start:  docker compose --env-file ../.env up -d --build
+name: karya
+
+x-app: &app
+  build: { context: .., dockerfile: Dockerfile }
+  image: karya:latest
+  env_file: ../.env
+  volumes: [ "data:/data" ]
+  restart: unless-stopped
+  depends_on:
+    restore: { condition: service_completed_successfully }
+  stop_grace_period: 40s
+
+services:
+  # Before anything starts on a fresh VM, pull the latest backup from R2 (no-op if a database already exists).
+  restore:
+    image: litestream/litestream:0.3.13
+    command: restore -config /etc/litestream.yml -if-db-not-exists -if-replica-exists /data/karya.db
+    env_file: ../.env
+    volumes: [ "data:/data", "./litestream.yml:/etc/litestream.yml:ro" ]
+    restart: "no"
+
+  web:
+    <<: *app
+    environment: { KARYA_ROLE: web, KARYA_TRUST_PROXY: cloudflare }
+    mem_limit: 1g
+
+  worker:
+    <<: *app
+    environment: { KARYA_ROLE: worker, KARYA_WORKER_CONCURRENCY: "8" }
+    deploy: { replicas: 2 }
+    mem_limit: 1500m
+
+  litestream:
+    image: litestream/litestream:0.3.13
+    command: replicate -config /etc/litestream.yml
+    env_file: ../.env
+    volumes: [ "data:/data", "./litestream.yml:/etc/litestream.yml:ro" ]
+    depends_on:
+      restore: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment: { TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN}" }
+    depends_on: [ web ]
+    restart: unless-stopped
+
+volumes:
+  data:

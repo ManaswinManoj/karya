@@ -2,14 +2,21 @@
   "name": "karya",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "start": "node --no-warnings apps/api/src/server.ts",
     "dev": "npm run build:web && node --no-warnings --watch apps/api/src/server.ts",
     "build:web": "cd apps/web && npm install && npx vite build",
     "test": "node --test --no-warnings packages/core/test/*.test.ts apps/api/test/*.test.ts",
     "test:e2e": "python3 e2e/journey.py",
-    "typecheck": "tsc -p . && cd apps/web && tsc -p ."
+    "typecheck": "tsc -p . && cd apps/web && tsc -p .",
+    "start:web": "KARYA_ROLE=web node --no-warnings apps/api/src/server.ts",
+    "start:worker": "KARYA_ROLE=worker node --no-warnings apps/api/src/server.ts"
   },
-  "devDependencies": { "typescript": "^5.9.0", "@types/node": "^22.0.0" }
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "@types/node": "^22.0.0"
+  }
 }

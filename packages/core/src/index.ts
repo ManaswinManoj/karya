@@ -10,3 +10,4 @@ export * from './knowledge.ts';
 export * from './templates.ts';
 export * from './speech.ts';
 export * from './fieldmap.ts';
+export * from './crm.ts';

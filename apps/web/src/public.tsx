@@ -1,5 +1,5 @@
 // Marketing site, sign up and sign in.
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, Link, useApi, useRoute, inr, Icon } from './lib.tsx';
 
 const Logo = () => <Link to="/" className="logo"><span className="logo-mark" aria-hidden>क</span>Karya</Link>;
@@ -98,21 +98,24 @@ function AuthFrame({ title, sub, children }: { title: string; sub: string; child
 }
 
 export function Signup({ onAuthed }: { onAuthed: () => void }) {
+  const invite = new URLSearchParams(location.search).get('invite') ?? '';
+  const { data: inv, error: invErr } = useApi(invite ? `/api/public/invite/${encodeURIComponent(invite)}` : null);
   const [f, setF] = useState({ name: '', business: '', email: '', password: '' });
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  useEffect(() => { if (inv?.email) setF((x) => ({ ...x, email: inv.email })); }, [inv]);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr('');
-    try { await api('/api/auth/signup', { body: f }); onAuthed(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    try { await api('/api/auth/signup', { body: invite ? { ...f, invite } : f }); onAuthed(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   const set = (k: keyof typeof f) => (e: any) => setF({ ...f, [k]: e.target.value });
-  return <AuthFrame title="Start your free trial" sub="Takes a minute. No card needed.">
+  return <AuthFrame title={invite ? (inv ? `Join ${inv.workspace} on Karya` : 'Join your team') : 'Start your free trial'} sub={invite ? 'Your teammate invited you. Create your login to start.' : 'Takes a minute. No card needed.'}>
     <form onSubmit={submit} noValidate>
-      {err && <div className="err" role="alert">{err}</div>}
+      {(err || (invite && invErr)) && <div className="err" role="alert">{err || invErr}</div>}
       <div className="field"><label htmlFor="name">Your name</label><input id="name" autoComplete="name" value={f.name} onChange={set('name')} required /></div>
-      <div className="field"><label htmlFor="business">Business name</label><input id="business" autoComplete="organization" value={f.business} onChange={set('business')} required /></div>
-      <div className="field"><label htmlFor="email">Work email</label><input id="email" type="email" autoComplete="email" inputMode="email" value={f.email} onChange={set('email')} required /></div>
+      {!invite && <div className="field"><label htmlFor="business">Business name</label><input id="business" autoComplete="organization" value={f.business} onChange={set('business')} required /></div>}
+      <div className="field"><label htmlFor="email">Work email</label><input id="email" type="email" autoComplete="email" inputMode="email" value={f.email} onChange={set('email')} readOnly={!!inv?.email} required /></div>
       <div className="field"><label htmlFor="pw">Password</label><input id="pw" type="password" autoComplete="new-password" value={f.password} onChange={set('password')} required minLength={8} aria-describedby="pwh" /><div className="hint" id="pwh">At least 8 characters.</div></div>
-      <button className="primary block" disabled={busy}>{busy ? <span className="spinner" aria-hidden /> : null}Create account</button>
+      <button className="primary block" disabled={busy}>{busy ? <span className="spinner" aria-hidden /> : null}{invite ? 'Join the team' : 'Create account'}</button>
     </form>
     <p className="muted" style={{ marginTop: 16 }}>Already have an account? <Link to="/login">Sign in</Link></p>
   </AuthFrame>;

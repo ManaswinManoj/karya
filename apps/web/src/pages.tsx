@@ -109,6 +109,14 @@ export function Connections() {
   const t = useT(); const toast = useToast();
   const { data, error, reload } = useApi<any[]>('/api/connections');
   const [open, setOpen] = useState<any>(null); const [key, setKey] = useState(''); const [account, setAccount] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  // Coming back from a CRM's sign-in page
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const ok = q.get('connected'), bad = q.get('error');
+    if (ok) toast({ text: `${ok === 'zoho_crm' ? 'Zoho CRM' : ok === 'hubspot' ? 'HubSpot' : ok} is connected. Karya can now save records there.` });
+    if (bad) toast({ text: bad, kind: 'bad' });
+    if (ok || bad) history.replaceState(null, '', '/app/connections');
+  }, []);
   const save = async () => {
     setBusy(true); setErr('');
     try { const r = await api(`/api/connections/${open.id}`, { body: open.auth === 'api_key' ? { key } : { account } }); toast({ text: `${open.name} connected${r.demo ? ' in demo mode' : ''}.` }); setOpen(null); setKey(''); setAccount(''); reload(); }
@@ -123,9 +131,9 @@ export function Connections() {
       <h2 id={`g-${g}`} style={{ fontSize: '1.05rem' }}>{g}</h2>
       <div className="grid">{data.filter((p) => p.category === g).map((p) => <div key={p.id} className="card tpl">
         <div className="row between"><h3>{p.name}</h3>{p.connection ? <span className="chip ok"><span className="dot" aria-hidden />Connected</span> : p.usedBy.length ? <span className="chip warn">Needed</span> : null}</div>
-        <p>{p.connection ? p.connection.label + (p.connection.last_used_at ? ` · used ${ago(p.connection.last_used_at)}` : '') : p.auth === 'oauth' ? 'Sign in with one click' : p.auth === 'api_key' ? 'Paste an API key' : 'Works with any app'}</p>
+        <p>{p.connection ? (p.connection.demo ? 'Demo · ' : '') + p.connection.label + (p.connection.last_used_at ? ` · used ${ago(p.connection.last_used_at)}` : '') : p.auth === 'oauth' ? 'Sign in with one click' : p.auth === 'api_key' ? 'Paste an API key' : 'Works with any app'}</p>
         {p.usedBy.length > 0 && <div className="muted" style={{ fontSize: '.84rem' }}>Used by {p.usedBy.slice(0, 2).join(', ')}{p.usedBy.length > 2 ? ` +${p.usedBy.length - 2}` : ''}</div>}
-        {p.connection ? <button className="sm ghost danger" onClick={() => remove(p)}>Disconnect</button> : p.auth !== 'none' ? <button className="sm" onClick={() => { setOpen(p); setErr(''); }}>Connect</button> : <Link to="/app/automations" className="btn sm">Use a webhook</Link>}
+        {p.connection ? <button className="sm ghost danger" onClick={() => remove(p)}>Disconnect</button> : p.oauthReady ? <a className="btn sm primary" href={`/api/oauth/${p.id}/start`}>Sign in with {p.name}</a> : p.auth !== 'none' ? <button className="sm" onClick={() => { setOpen(p); setErr(''); }}>Connect</button> : <Link to="/app/automations" className="btn sm">Use a webhook</Link>}
       </div>)}</div>
     </section>)}
     {open && <div role="dialog" aria-modal="true" aria-labelledby="dlg-t" style={{ position: 'fixed', inset: 0, background: 'rgb(20 20 15 / .45)', display: 'grid', placeItems: 'center', zIndex: 50, padding: 16 }} onKeyDown={(e) => e.key === 'Escape' && setOpen(null)}>
@@ -330,10 +338,35 @@ export function Settings({ me, onMe }: { me: Me; onMe: () => void }) {
         {keys && keys.length > 0 && <ul style={{ marginTop: 12 }}>{keys.map((x) => <li key={x.id}><code>{x.prefix}…</code> {x.label} · {ago(x.created_at)} <button className="sm ghost danger" onClick={async () => { await api(`/api/apikeys/${x.id}`, { method: 'DELETE' }); rk(); }}>Revoke</button></li>)}</ul>}
       </>}
     </section>
+    <Team me={me} />
     <section className="card" aria-labelledby="au"><h2 id="au">Audit log</h2>
       <div className="table-wrap"><table><thead><tr><th>What</th><th>Who</th><th>When</th></tr></thead><tbody>{(auditLog ?? []).slice(0, 25).map((a, i) => <tr key={i}><td>{a.action}</td><td>{a.actor === me.user.id ? 'You' : a.actor}</td><td>{ago(a.created_at)}</td></tr>)}</tbody></table></div>
     </section>
   </>;
+}
+
+function Team({ me }: { me: Me }) {
+  const toast = useToast();
+  const { data, reload } = useApi('/api/team');
+  const [email, setEmail] = useState(''); const [link, setLink] = useState(''); const [busy, setBusy] = useState(false);
+  const owner = me.user.role === 'owner';
+  const invite = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try { const r = await api('/api/team/invites', { body: { email } }); setLink(r.link.startsWith('http') ? r.link : location.origin + r.link); setEmail(''); reload(); }
+    catch (err: any) { toast({ text: err.message, kind: 'bad' }); } finally { setBusy(false); }
+  };
+  const remove = async (m: any) => { if (!confirm(`Remove ${m.name}? They'll be signed out right away.`)) return; try { await api(`/api/team/members/${m.id}`, { method: 'DELETE' }); reload(); } catch (e: any) { toast({ text: e.message, kind: 'bad' }); } };
+  const cancel = async (i: any) => { await api(`/api/team/invites/${i.id}`, { method: 'DELETE' }); reload(); };
+  if (!data) return null;
+  return <section className="card" aria-labelledby="tm"><h2 id="tm">Team</h2>
+    <p className="ink2">{data.members.length + data.invites.length} of {data.seats} {data.seats === 1 ? 'seat' : 'seats'} used. Teammates can review approvals and run automations; only owners manage billing and the team.</p>
+    <ul className="stack" style={{ listStyle: 'none', padding: 0 }}>
+      {data.members.map((m: any) => <li key={m.id} className="row between sunk"><span><b>{m.name}</b> <span className="muted">{m.email}</span></span><span className="row" style={{ gap: 8 }}><span className={`chip ${m.role === 'owner' ? 'brand' : ''}`}>{m.role}</span>{owner && m.id !== me.user.id && <button className="sm ghost danger" onClick={() => remove(m)} aria-label={`Remove ${m.name}`}>Remove</button>}</span></li>)}
+      {data.invites.map((i: any) => <li key={i.id} className="row between sunk"><span>{i.email || 'Anyone with the link'} <span className="muted">· invited {ago(new Date(i.created_at).toISOString())}</span></span>{owner && <button className="sm ghost" onClick={() => cancel(i)}>Cancel invite</button>}</li>)}
+    </ul>
+    {owner && <form onSubmit={invite} className="row" style={{ flexWrap: 'nowrap' }}><label htmlFor="inv-e" className="sr-only">Teammate's email</label><input id="inv-e" type="email" placeholder="Teammate's email" value={email} onChange={(e) => setEmail(e.target.value)} /><button className="primary" disabled={busy}>Create invite link</button></form>}
+    {link && <div className="sunk" role="status" style={{ marginTop: 12 }}><b>Send this link to your teammate</b> (works once, for 7 days):<div className="row" style={{ flexWrap: 'nowrap', marginTop: 8 }}><input readOnly value={link} className="mono" aria-label="Invite link" /><button className="sm" type="button" onClick={() => navigator.clipboard?.writeText(link).then(() => toast({ text: 'Link copied' }))}>Copy</button></div></div>}
+  </section>;
 }
 
 // ---------- admin ----------

@@ -16,7 +16,13 @@ export interface EngineDeps {
   now: () => number;
   /** Speech-to-text for 'speech' nodes. Defaults to the transcript in the input, or demo audio. */
   speech?: (node: GraphNode, state: RunState) => Promise<SpeechResult>;
+  /** Start other automations in the same workspace (orchestrator workers). Returns one entry per target. */
+  handoff?: (templateIds: string[], input: Record<string, unknown>, state: RunState) => Promise<{ templateId: string; runId?: string; skipped?: string }[]>;
 }
+
+export const MAX_HANDOFF_DEPTH = 2;
+export interface CatalogueItem { id: string; name: string; outcome: string }
+const catalogueText = (items: CatalogueItem[]) => `<catalogue>\n${items.map((c) => `- ${c.id}: ${c.name}. ${c.outcome}`).join('\n')}\n</catalogue>`;
 
 const defaultSpeech = (_n: GraphNode, s: RunState) => transcribeAudio(null, {
   demoSample: String(s.input.demoSample ?? 'ta'),
@@ -42,6 +48,13 @@ export const FUNCTIONS: Record<string, (s: RunState) => unknown> = {
   },
   overdue_only: (s) => ((s.input.invoices as any[]) ?? []).filter((i) => Number(i.daysOverdue ?? 0) > 0),
   route_queue: (s) => ({ queue: ({ refund: 'billing', complaint: 'priority', invoice: 'billing' } as Record<string, string>)[String((s.vars.classify as any)?.intent)] ?? 'general' }),
+  // Keep only targets that exist in this workspace's catalogue: the planner can never invent an automation.
+  pick_targets: (s) => {
+    const allowed = new Set(((s.vars.__catalogue as CatalogueItem[]) ?? []).map((c) => c.id));
+    const raw = (s.vars.plan as any)?.targets;
+    const list = (Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map((x: unknown) => String(x).trim()).filter((x: string) => allowed.has(x));
+    return [...new Set(list)].slice(0, 3);
+  },
   score_band: (s) => { const n = Number((s.vars.extract as any)?.score ?? 0); return n >= 70 ? 'hot' : n >= 40 ? 'warm' : 'cold'; },
   // Clean the extracted values with the business's field map, check them against what was said, pick the stage.
   apply_field_map: (s) => {
@@ -49,7 +62,7 @@ export const FUNCTIONS: Record<string, (s: RunState) => unknown> = {
     const sp = s.vars.speech as SpeechResult | undefined;
     const applied = applyFieldMap(map, (s.vars.extract as Record<string, unknown>) ?? {}, `${sp?.native ?? ''} ${sp?.english ?? ''}`);
     if (applied.issues.length || applied.missing.length) s.vars.__forceReview = true;
-    return { ...applied, payload: crmPayload(map, applied.fields), webhookUrl: applied.destination.type === 'webhook' ? applied.destination.url : '' };
+    return { ...applied, payload: crmPayload(map, applied.fields, applied.stage), provider: applied.destination.type === 'crm' ? applied.destination.provider : 'webhook', webhookUrl: applied.destination.type === 'webhook' ? applied.destination.url : '' };
   },
 };
 
@@ -113,6 +126,7 @@ async function step(node: GraphNode, state: RunState, deps: EngineDeps, byId: Ma
     case 'ai_step': {
       let run = node;
       if (node.fieldMap) { const m = fieldMapOf(state, node.fieldMap); run = { ...node, output: [...m.fields.map((f) => f.key), 'confidence'], instruction: schemaPrompt(m) }; }
+      if (node.catalogue) run = { ...run, instruction: `${run.instruction ?? ''}\n${catalogueText((state.vars.__catalogue as CatalogueItem[]) ?? [])}` };
       const text = node.inputFrom ? String(get(state, node.inputFrom) ?? '') : inputText(state);
       const res = await deps.runAi(run, text, state);
       state.costUsd += res.costUsd;
@@ -130,11 +144,14 @@ async function step(node: GraphNode, state: RunState, deps: EngineDeps, byId: Ma
       return to === 'stop' ? 'stop' : to;
     }
     case 'parallel': {
-      for (const b of node.branches ?? []) {
-        const bn = byId.get(b);
-        if (bn) { const r = await step({ ...bn, next: undefined }, state, deps, byId); if (r === 'pause_approval' || r === 'pause_wait') throw new Error('parallel branches cannot pause'); }
-      }
-      log(state, node, 'ok', `Ran ${node.branches?.length ?? 0} steps side by side`);
+      // Branches really run at the same time. Each must write its own state key; none may pause.
+      const branches = (node.branches ?? []).map((b) => byId.get(b)).filter((b): b is GraphNode => !!b);
+      for (const b of branches) if (b.kind === 'approval' || b.kind === 'wait') throw new Error('parallel branches cannot pause');
+      const t0 = Date.now();
+      const results = await Promise.allSettled(branches.map((b) => step({ ...b, next: undefined }, state, deps, byId)));
+      const failed = results.findIndex((r) => r.status === 'rejected');
+      if (failed >= 0) throw new Error(`branch ${branches[failed].id} failed: ${((results[failed] as PromiseRejectedResult).reason as Error)?.message}`);
+      log(state, node, 'ok', `Ran ${branches.length} steps at the same time (${Date.now() - t0} ms)`);
       return next;
     }
     case 'wait': {
@@ -190,9 +207,20 @@ async function step(node: GraphNode, state: RunState, deps: EngineDeps, byId: Ma
       log(state, node, 'ok', `Handled ${items.length} item${items.length === 1 ? '' : 's'}`);
       return next;
     }
-    case 'subflow':
-      log(state, node, 'skipped', `Hands off to automation ${node.automationId}`);
+    case 'subflow': {
+      // Orchestrator workers: hand the same input to other automations. Each runs on its own, with its own approvals.
+      const raw = node.automationId ? [node.automationId] : (get(state, node.targetsFrom) ?? []);
+      const targets = (Array.isArray(raw) ? raw : String(raw).split(',')).map(String).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+      const depth = Number(state.input.__depth ?? 0);
+      if (depth >= MAX_HANDOFF_DEPTH) { log(state, node, 'skipped', 'Not handing off again: this run was itself started by a hand-off'); state.vars[node.writes ?? node.id] = []; return next; }
+      if (!targets.length) { log(state, node, 'skipped', 'Nothing to hand off to'); state.vars[node.writes ?? node.id] = []; return next; }
+      const input = { ...state.input, __depth: depth + 1 };
+      const out: { templateId: string; runId?: string; skipped?: string }[] = deps.handoff ? await deps.handoff(targets, input, state) : targets.map((templateId) => ({ templateId, skipped: 'no hand-off in this environment' }));
+      state.vars[node.writes ?? node.id] = out;
+      const started = out.filter((o) => o.runId).length;
+      log(state, node, 'ok', `Handed off to ${started} of ${targets.length}: ${out.map((o) => o.templateId + (o.skipped ? ` (${o.skipped})` : '')).join(', ')}`);
       return next;
+    }
   }
 }
 

@@ -15,6 +15,8 @@ export interface FieldMap {
   stages: StageRule[];
   defaultStage: string;
   dedupeBy: 'phone' | 'email' | 'none';
+  stageField?: string;                 // CRM field that holds the stage (e.g. Zoho Lead_Status); stage values must be its options
+  constants?: Record<string, string>;  // fixed values on every record, e.g. { Lead_Source: 'Voice Note', Company: 'Individual' }
 }
 
 const F = (key: string, label: string, type: FieldType, extra: Partial<FieldDef> = {}): FieldDef => ({ key, label, type, ...extra });
@@ -99,7 +101,10 @@ export function validateFieldMap(m: any): FieldMap {
   } else destination = { type: 'crm', provider: ['zoho_crm', 'hubspot', 'gsheets'].includes(m.destination?.provider) ? m.destination.provider : 'zoho_crm' };
   const stages: StageRule[] = (Array.isArray(m.stages) ? m.stages : []).slice(0, 20).filter((s: any) => seen.has(String(s.field)) && s.stage)
     .map((s: any) => ({ field: String(s.field), op: ['gte', 'lte', 'eq', 'contains', 'filled'].includes(s.op) ? s.op : 'filled', value: s.value, stage: String(s.stage).slice(0, 40) }));
-  return { preset: String(m.preset ?? 'custom'), object: m.object, destination, fields, stages, defaultStage: String(m.defaultStage ?? 'New').slice(0, 40), dedupeBy: ['phone', 'email', 'none'].includes(m.dedupeBy) ? m.dedupeBy : 'phone' };
+  const constants: Record<string, string> = {};
+  if (m.constants && typeof m.constants === 'object') for (const [k, v] of Object.entries(m.constants).slice(0, 20)) { const kk = String(k).trim().slice(0, 60); if (kk && v !== '' && v != null) constants[kk] = String(v).slice(0, 200); }
+  const stageField = m.stageField ? String(m.stageField).trim().slice(0, 60) : undefined;
+  return { preset: String(m.preset ?? 'custom'), object: m.object, destination, fields, stages, defaultStage: String(m.defaultStage ?? 'New').slice(0, 40), dedupeBy: ['phone', 'email', 'none'].includes(m.dedupeBy) ? m.dedupeBy : 'phone', ...(stageField ? { stageField } : {}), ...(Object.keys(constants).length ? { constants } : {}) };
 }
 
 /** Instruction for the extraction step, built from the map. */
@@ -198,8 +203,9 @@ export function applyFieldMap(m: FieldMap, raw: Record<string, unknown>, source:
 }
 
 /** Payload for the CRM: uses each field's CRM name when the business mapped one. */
-export function crmPayload(m: FieldMap, fields: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+export function crmPayload(m: FieldMap, fields: Record<string, unknown>, stage?: string): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...(m.constants ?? {}) };
+  if (m.stageField && stage) out[m.stageField] = stage;
   for (const f of m.fields) if (fields[f.key] !== '' && fields[f.key] != null) out[f.crmField || f.key] = fields[f.key];
   return out;
 }

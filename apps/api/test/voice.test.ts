@@ -135,7 +135,7 @@ test('plan gate: voice notes need Growth; on Trial an upload becomes a test run'
 test('audio retention: old files are deleted, transcripts stay', async () => {
   const before = (db.prepare('SELECT COUNT(*) AS n FROM audio_files').get() as any).n;
   db.prepare("UPDATE audio_files SET created_at = '2020-01-01T00:00:00.000Z'").run();
-  purgeAudio(db);
+  await purgeAudio(db);
   assert.ok(before > 0);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM audio_files').get() as any).n, 0);
 });

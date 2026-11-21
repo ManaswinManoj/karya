@@ -95,12 +95,44 @@ If keys exist and every provider fails, it **throws**. It never silently fakes a
 | `/a2a/:workspaceId/agent-card.json` | public | Lists active skills |
 | outbound fetch | — | `assertPublicUrl`: https only, DNS-resolved public IPs only, no redirects, 15 s timeout, size caps |
 
+## CRM connections (packages/core/src/crm.ts)
+
+- **Sign-in.** `GET /api/oauth/:provider/start` creates a state token: random, single use, valid for 10 minutes, tied to the workspace and user. It then redirects to Zoho (`accounts.zoho.com`, which forwards each user to their own data centre) or to HubSpot. The callback exchanges the code (HubSpot uses its `/oauth/2026-03/token` endpoint, with form-body parameters) and stores the tokens encrypted with the workspace key.
+- **Allowlists.** Tokens are only ever sent to Zoho's own `accounts.zoho.*` / `zohoapis.*` hosts (all data centres) or to `api.hubapi.com`. A forged `accounts-server` or `api_domain` is refused.
+- **`CrmClient`.** It refreshes the token 60 s before expiry, and also retries once after a 401. Refreshed tokens are saved straight away. Rate limiting (429) and errors come back as plain messages, which are shown in the run story.
+- **Saving.**
+  - Look up an existing record by phone or email: Zoho's `/{Module}/search?phone=`, or HubSpot's `/crm/v3/objects/{type}/search`.
+  - Then update it (`PUT` / `PATCH`) or create a new one (`POST`).
+  - Zoho's Description gets the original-language transcript, the English and the stage.
+  - Module mapping: lead → Leads / contacts, deal → Deals, ticket → Cases, and so on.
+- **Field import.** `GET /api/automations/:id/crm-fields` lists the CRM's writable fields: their types, which are required, and picklist options. It also suggests a mapping. The editor then:
+  - makes stage values come from the chosen picklist;
+  - lets you set any required field the voice note can't provide (for example, Zoho's Company) as a fixed value.
+
+## Orchestration (engine.ts)
+
+- **`parallel`.** Branches run concurrently with `Promise.allSettled`. A failure names its branch, and branches that would pause are refused.
+- **Orchestrator template (#49).**
+  - A `plan` step (cheap model) picks up to 3 targets from the workspace's installed automations (`__catalogue`).
+  - `pick_targets` drops anything not in the catalogue, so the model can't invent an automation.
+  - `subflow` hands the input to each target as its own run, with its own approvals.
+  - Hand-off depth is capped at 2, so loops are impossible.
+
+## Running on Oracle free + Cloudflare (deploy/)
+
+- **Roles.** `KARYA_ROLE=web` only serves HTTP and queues runs. `worker` processes runs. `all` does both (development).
+- **Claiming.** Workers claim a run with one atomic `UPDATE … WHERE id = (SELECT …) RETURNING id` and record `claimed_by`. Each worker runs `KARYA_WORKER_CONCURRENCY` runs at once.
+- **Recovery.** A run with no progress for 30 minutes (its worker died) goes back in the queue. Idempotency keys make sure the resumed run never sends twice. This was tested with 2 real worker processes and 24 runs: each was processed exactly once.
+- **Shared state.** SQLite runs in WAL mode with `busy_timeout`. Rate limits live in the database, so all processes share them. Voice notes go to `storage.ts` (local disk, or S3-compatible R2 / Oracle Object Storage, with SigV4 signing tested byte-for-byte against botocore).
+- **Proxy trust.** `KARYA_TRUST_PROXY=cloudflare` reads the client IP from `CF-Connecting-IP`. Without it, proxy headers are ignored, so they can't be spoofed to get around sign-in limits.
+- **Health and shutdown.** `/healthz` is served by both web and worker processes. On SIGTERM, a worker finishes its in-flight runs (up to 30 s) before exiting.
+
 ## Scaling path (when one node isn't enough)
 
 1. **Postgres** with row-level security on `workspace_id`. The schema maps 1:1.
-2. **Worker → durable queue.** Use Postgres `SKIP LOCKED`, or Temporal/Inngest for long waits. Run state is already a serialisable JSON cursor, so runs resume anywhere.
-3. **OAuth via Nango** (self-hosted): token refresh, 250+ APIs. Adapters plug into `executeAction`.
+2. **Queue.** The atomic claim maps directly to Postgres `FOR UPDATE SKIP LOCKED`, so workers can then run on several VMs.
+3. **More CRMs and apps.** Zoho and HubSpot are direct. For Gmail, WhatsApp, Sheets and others, add direct adapters, or self-hosted Nango for 250+ APIs.
 4. **Model gateway.** Per-tenant budgets and caching are already in place. Add Batch API for reports and digests (50% cheaper).
 5. **Observability.** Every step is already logged in the run state. Export OpenTelemetry spans per node.
 
-With SQLite plus one worker, the realistic ceiling is about 50–100 runs/second, which is plenty for the first ~2,000 workspaces. The hot path is the model call, not the engine.
+On one Oracle free VM (2 OCPU / 12 GB) with 2 workers × 8 concurrent runs, expect roughly 150k–400k runs/day, which is a few thousand active businesses. AI provider rate limits usually bind first. Beyond one VM, move to Postgres and add VMs.

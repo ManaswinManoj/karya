@@ -6,7 +6,8 @@ export type DB = DatabaseSync;
 
 export function openDb(file = process.env.KARYA_DB ?? 'karya.db'): DB {
   const db = new DatabaseSync(file);
-  db.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
+  db.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;
+  CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, tokens REAL NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, plan TEXT NOT NULL DEFAULT 'trial', industry TEXT, settings TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, pw_hash TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS members (user_id TEXT NOT NULL REFERENCES users(id), workspace_id TEXT NOT NULL REFERENCES workspaces(id), role TEXT NOT NULL DEFAULT 'owner', PRIMARY KEY (user_id, workspace_id));
@@ -30,8 +31,12 @@ export function openDb(file = process.env.KARYA_DB ?? 'karya.db'): DB {
   CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, run_id TEXT, channel TEXT NOT NULL, to_addr TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS audio_files (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL, path TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS audio_ws ON audio_files (workspace_id, created_at);
+  CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, provider TEXT NOT NULL, created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS invites (id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, workspace_id TEXT NOT NULL, email TEXT, role TEXT NOT NULL DEFAULT 'member', created_by TEXT NOT NULL, created_at INTEGER NOT NULL, accepted_at INTEGER);
   CREATE TABLE IF NOT EXISTS idempotency (workspace_id TEXT NOT NULL, key TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (workspace_id, key));
   `);
+  // Columns added after the first release (safe to run on every start).
+  for (const sql of ['ALTER TABLE runs ADD COLUMN claimed_by TEXT']) { try { db.exec(sql); } catch { /* already there */ } }
   return db;
 }
 

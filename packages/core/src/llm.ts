@@ -106,6 +106,9 @@ export async function complete(req: CompleteRequest): Promise<CompleteResult> {
   // Keys exist but every provider failed: surface it, never silently swap in demo output.
   if (errors.length) throw new Error(`all providers failed: ${errors.join(' | ')}`);
   // Demo mode: no keys configured at all. Deterministic, offline.
+  // Optional pretend latency, so demos and load tests behave like real model calls.
+  const lag = Number(process.env.KARYA_MOCK_LATENCY_MS ?? 0);
+  if (lag > 0) await new Promise((r) => setTimeout(r, lag));
   const text = mockComplete(req.task, req.system, req.user, req.jsonKeys ?? []);
   const inT = estTokens(req.system + req.user), outT = estTokens(text), cached = estTokens(req.system);
   const shadow = MODELS[chain[0]];            // cost as if the routed model had run

@@ -46,6 +46,8 @@ export interface GraphNode {
   maxItems?: number;
   // subflow
   automationId?: string;
+  targetsFrom?: string;                // subflow: state path holding the template ids to hand off to
+  catalogue?: boolean;                 // ai_step: give the model the workspace's installed automations to choose from
 }
 
 export interface Graph {

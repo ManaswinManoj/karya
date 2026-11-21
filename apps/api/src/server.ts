@@ -6,11 +6,11 @@ import { timingSafeEqual } from 'node:crypto';
 import { openDb, now, type DB } from './db.ts';
 import { id, token, sha256, hashPassword, checkPassword, seal } from './crypto.ts';
 import {
-  startRun, decideApproval, saveAudio, readAudio, audioMimeOk, fieldMapFor, MAX_AUDIO_BYTES, getBrand, saveBrand, balance, ledgerAdd, audit, insights, keysFor, startWorker, kick, runsThisMonth, DEFAULT_BRAND,
+  crmClientFor, stopWorker, workerStats, storage, startRun, decideApproval, saveAudio, readAudio, audioMimeOk, fieldMapFor, MAX_AUDIO_BYTES, getBrand, saveBrand, balance, ledgerAdd, audit, insights, keysFor, startWorker, kick, runsThisMonth, DEFAULT_BRAND,
 } from './runner.ts';
 import { handleMcp } from './mcp.ts';
 import {
-  PRESETS, validateFieldMap, LANGUAGES,
+  PRESETS, validateFieldMap, LANGUAGES, oauthApp, authorizeUrl, exchangeCode, listFields, suggestMapping, DEMO_ZOHO_LEAD_FIELDS, type CrmProvider,
   TEMPLATES, templateById, CATEGORIES, PROVIDERS, PLANS, planById, brandFromText, chunk, search, fetchPage, runAiStep, DEFAULT_ROUTING, MODELS,
 } from '../../../packages/core/src/index.ts';
 
@@ -36,13 +36,26 @@ function match(method: string, path: string) {
   return null;
 }
 
-// ---------- rate limiting (token bucket, in memory) ----------
-const buckets = new Map<string, { tokens: number; at: number }>();
-function allow(key: string, perMinute: number): boolean {
-  const t = Date.now(), b = buckets.get(key) ?? { tokens: perMinute, at: t };
-  b.tokens = Math.min(perMinute, b.tokens + ((t - b.at) / 60000) * perMinute); b.at = t;
-  if (b.tokens < 1) { buckets.set(key, b); return false; }
-  b.tokens -= 1; buckets.set(key, b); return true;
+// ---------- rate limiting (token bucket in the database, so every web process shares it) ----------
+function allow(db: DB, key: string, perMinute: number): boolean {
+  const t = Date.now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const r = db.prepare('SELECT tokens, at FROM rate_limits WHERE key = ?').get(key) as any;
+    let tokens = r ? Math.min(perMinute, r.tokens + ((t - r.at) / 60000) * perMinute) : perMinute;
+    const ok = tokens >= 1;
+    if (ok) tokens -= 1;
+    db.prepare('INSERT INTO rate_limits (key, tokens, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET tokens = excluded.tokens, at = excluded.at').run(key, tokens, t);
+    db.exec('COMMIT');
+    return ok;
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+/** The real client IP. Proxy headers are trusted only when this server sits behind that proxy (KARYA_TRUST_PROXY). */
+export function clientIp(req: IncomingMessage, mode = process.env.KARYA_TRUST_PROXY): string {
+  if (mode === 'cloudflare' && req.headers['cf-connecting-ip']) return String(req.headers['cf-connecting-ip']);
+  if (mode === 'proxy' && req.headers['x-forwarded-for']) return String(req.headers['x-forwarded-for']).split(',')[0].trim();
+  return req.socket.remoteAddress ?? '';
 }
 
 // ---------- auth helpers ----------
@@ -53,7 +66,7 @@ function sessionUser(db: DB, req: IncomingMessage) {
   if (!t) return null;
   const s = db.prepare('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?').get(sha256(t), Date.now()) as any;
   if (!s) return null;
-  const user = db.prepare('SELECT id, email, name, is_admin FROM users WHERE id = ?').get(s.user_id) as any;
+  const user = db.prepare('SELECT u.id, u.email, u.name, u.is_admin, m.role FROM users u JOIN members m ON m.user_id = u.id AND m.workspace_id = ? WHERE u.id = ?').get(s.workspace_id, s.user_id) as any;
   return user ? { user, ws: s.workspace_id as string } : null;
 }
 
@@ -85,12 +98,34 @@ route('GET', '/api/public/catalog', 'none', () => ({
 }));
 
 // ---------- auth & onboarding ----------
+const INVITE_DAYS = 7;
+const openInvite = (db: DB, tok: string) => db.prepare('SELECT i.*, w.name AS workspace_name FROM invites i JOIN workspaces w ON w.id = i.workspace_id WHERE i.token_hash = ? AND i.accepted_at IS NULL AND i.created_at > ?').get(sha256(tok), Date.now() - INVITE_DAYS * 86400000) as any;
+
+route('GET', '/api/public/invite/:token', 'none', (c) => {
+  const inv = openInvite(c.db, c.params.token);
+  if (!inv) throw new HttpError(404, 'this invite link has expired or was already used; ask for a new one');
+  return { workspace: inv.workspace_name, email: inv.email ?? '' };
+});
+
 route('POST', '/api/auth/signup', 'none', (c) => {
   const email = str(c.body.email, 'email', 200).toLowerCase(), name = str(c.body.name, 'name', 100), pw = str(c.body.password, 'password', 200);
-  const business = str(c.body.business, 'business name', 120);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'enter a valid email');
   if (pw.length < 8) throw new HttpError(400, 'password must be at least 8 characters');
   if (c.db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw new HttpError(409, 'an account with this email already exists');
+  // Joining a teammate's workspace from an invite link: no new workspace.
+  if (typeof c.body.invite === 'string' && c.body.invite) {
+    const inv = openInvite(c.db, c.body.invite);
+    if (!inv) throw new HttpError(400, 'this invite link has expired or was already used; ask for a new one');
+    if (inv.email && inv.email !== email) throw new HttpError(400, `this invite is for ${inv.email}`);
+    const uid = id('usr');
+    c.db.prepare('INSERT INTO users (id, email, name, pw_hash, is_admin, created_at) VALUES (?, ?, ?, ?, 0, ?)').run(uid, email, name, hashPassword(pw), now());
+    c.db.prepare('INSERT INTO members (user_id, workspace_id, role) VALUES (?, ?, ?)').run(uid, inv.workspace_id, inv.role);
+    c.db.prepare('UPDATE invites SET accepted_at = ? WHERE id = ?').run(Date.now(), inv.id);
+    audit(c.db, inv.workspace_id, uid, 'team.joined', { email, role: inv.role });
+    newSession(c, uid, inv.workspace_id);
+    return { ok: true, joined: inv.workspace_name };
+  }
+  const business = str(c.body.business, 'business name', 120);
   const uid = id('usr'), ws = id('ws');
   const isFirst = !c.db.prepare('SELECT 1 FROM users LIMIT 1').get();
   c.db.prepare('INSERT INTO users (id, email, name, pw_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid, email, name, hashPassword(pw), isFirst || email === process.env.KARYA_ADMIN_EMAIL ? 1 : 0, now());
@@ -108,6 +143,7 @@ route('POST', '/api/auth/login', 'none', (c) => {
   const u = c.db.prepare('SELECT * FROM users WHERE email = ?').get(email) as any;
   if (!u || !checkPassword(pw, u.pw_hash)) throw new HttpError(401, 'email or password is wrong');
   const m = c.db.prepare('SELECT workspace_id FROM members WHERE user_id = ? LIMIT 1').get(u.id) as any;
+  if (!m) throw new HttpError(403, 'your account is no longer part of a workspace; ask the owner to invite you again');
   newSession(c, u.id, m.workspace_id);
   return { ok: true };
 });
@@ -125,7 +161,7 @@ route('GET', '/api/me', 'user', (c) => {
   return {
     user: c.user, workspace: { id: w.id, name: w.name, industry: w.industry, plan: plan.id, planName: plan.name, settings: JSON.parse(w.settings), paused: !!w.paused },
     credits: balance(c.db, c.ws!), runsThisMonth: runsThisMonth(c.db, c.ws!), limits: plan,
-    onboarded: !!c.db.prepare('SELECT 1 FROM automations WHERE workspace_id = ? LIMIT 1').get(c.ws!),
+    onboarded: c.user.role !== 'owner' || !!c.db.prepare('SELECT 1 FROM automations WHERE workspace_id = ? LIMIT 1').get(c.ws!),
     byok: keysFor(c.db, c.ws!).byok,
   };
 });
@@ -310,8 +346,8 @@ route('GET', '/api/approvals', 'user', (c) => (c.db.prepare(`SELECT id, run_id, 
 route('POST', '/api/approvals/:id/approve', 'user', (c) => decideApproval(c.db, c.ws!, c.params.id, { approve: true, text: typeof c.body.text === 'string' ? c.body.text.slice(0, 20000) : undefined, remember: !!c.body.remember, fields: c.body.fields && typeof c.body.fields === 'object' ? c.body.fields : undefined }, c.user.id));
 
 // ---------- voice notes ----------
-route('GET', '/api/audio/:id', 'user', (c) => {
-  const f = readAudio(c.db, c.ws!, c.params.id);
+route('GET', '/api/audio/:id', 'user', async (c) => {
+  const f = await readAudio(c.db, c.ws!, c.params.id);
   if (!f) throw new HttpError(404, 'audio not found');
   c.res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': f.mime === 'application/octet-stream' ? 'audio/ogg' : f.mime, 'content-length': f.data.length, 'cache-control': 'private, max-age=3600' });
   c.res.end(f.data);
@@ -329,12 +365,62 @@ route('GET', '/api/connections', 'user', (c) => {
   const rows = new Map((c.db.prepare('SELECT provider, status, demo, label, created_at, last_used_at FROM connections WHERE workspace_id = ?').all(c.ws!) as any[]).map((r) => [r.provider, r]));
   const used = new Map<string, string[]>();
   for (const a of c.db.prepare('SELECT template_id, name FROM automations WHERE workspace_id = ?').all(c.ws!) as any[]) for (const p of templateById(a.template_id)?.providers ?? []) used.set(p, [...(used.get(p) ?? []), a.name]);
-  return PROVIDERS.map((p) => ({ ...p, connection: rows.get(p.id) ?? null, usedBy: used.get(p.id) ?? [] }));
+  return PROVIDERS.map((p) => ({ ...p, connection: rows.get(p.id) ?? null, usedBy: used.get(p.id) ?? [], oauthReady: (p.id === 'zoho_crm' || p.id === 'hubspot') && !!oauthApp(p.id) }));
+});
+
+// ---------- real OAuth for Zoho CRM and HubSpot ----------
+const CRM_PROVIDERS = new Set(['zoho_crm', 'hubspot']);
+const redirect = (c: Ctx, to: string) => { c.res.writeHead(302, { ...SECURITY_HEADERS, location: to, 'cache-control': 'no-store' }); c.res.end(); return RAW; };
+
+route('GET', '/api/oauth/:provider/start', 'user', (c) => {
+  const p = c.params.provider as CrmProvider;
+  if (!CRM_PROVIDERS.has(p)) throw new HttpError(404, 'unknown app');
+  const app = oauthApp(p);
+  if (!app) throw new HttpError(400, `${p === 'zoho_crm' ? 'Zoho' : 'HubSpot'} sign-in isn't set up on this Karya server yet (the admin adds the app's client ID and secret)`);
+  const state = token();
+  c.db.prepare('DELETE FROM oauth_states WHERE created_at < ?').run(Date.now() - 600_000);
+  c.db.prepare('INSERT INTO oauth_states (state, workspace_id, user_id, provider, created_at) VALUES (?, ?, ?, ?, ?)').run(state, c.ws!, c.user.id, p, Date.now());
+  return redirect(c, authorizeUrl(p, app, state));
+});
+
+route('GET', '/api/oauth/:provider/callback', 'none', async (c) => {
+  const p = c.params.provider as CrmProvider;
+  const state = String(c.query.get('state') ?? '');
+  const row = c.db.prepare('SELECT * FROM oauth_states WHERE state = ? AND provider = ?').get(state, p) as any;
+  if (row) c.db.prepare('DELETE FROM oauth_states WHERE state = ?').run(state);  // single use
+  if (!row || row.created_at < Date.now() - 600_000) return redirect(c, '/app/connections?error=' + encodeURIComponent('That sign-in link expired. Please try Connect again.'));
+  if (c.query.get('error')) return redirect(c, '/app/connections?error=' + encodeURIComponent('You cancelled the sign-in, so nothing was connected.'));
+  const app = oauthApp(p);
+  if (!app) throw new HttpError(400, 'sign-in is not set up');
+  try {
+    const t = await exchangeCode(p, app, String(c.query.get('code') ?? ''), c.query.get('accounts-server') ?? undefined);
+    c.db.prepare('INSERT INTO connections (id, workspace_id, provider, status, label, secret_enc, demo, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(workspace_id, provider) DO UPDATE SET status = excluded.status, label = excluded.label, secret_enc = excluded.secret_enc, demo = 0')
+      .run(id('con'), row.workspace_id, p, 'connected', t.account ?? p, seal(row.workspace_id, JSON.stringify(t)), now());
+    audit(c.db, row.workspace_id, row.user_id, 'connection.oauth', { provider: p });
+    return redirect(c, `/app/connections?connected=${p}`);
+  } catch (e: any) {
+    return redirect(c, '/app/connections?error=' + encodeURIComponent(`Couldn't finish connecting: ${e.message}`));
+  }
+});
+
+// Read the CRM's own fields so the business can map Karya's fields to them (demo layout until really connected).
+route('GET', '/api/automations/:id/crm-fields', 'user', async (c) => {
+  const a = c.db.prepare('SELECT * FROM automations WHERE id = ? AND workspace_id = ?').get(c.params.id, c.ws!) as any;
+  if (!a) throw new HttpError(404, 'automation not found');
+  const fm = fieldMapFor(a);
+  if (fm.destination.type !== 'crm' || !CRM_PROVIDERS.has(fm.destination.provider)) throw new HttpError(400, 'pick Zoho CRM or HubSpot as the destination first');
+  const provider = fm.destination.provider as CrmProvider;
+  const client = crmClientFor(c.db, c.ws!, provider);
+  let fields, source: 'live' | 'demo';
+  if (client) { try { fields = await listFields(client, fm.object); source = 'live'; } catch (e: any) { throw new HttpError(502, e.message); } }
+  else { fields = DEMO_ZOHO_LEAD_FIELDS; source = 'demo'; }
+  return { provider, source, fields, suggested: suggestMapping(fm.fields, fields) };
 });
 
 route('POST', '/api/connections/:provider', 'user', (c) => {
   const p = PROVIDERS.find((x) => x.id === c.params.provider);
   if (!p) throw new HttpError(404, 'unknown app');
+  if (CRM_PROVIDERS.has(p.id) && oauthApp(p.id as CrmProvider)) throw new HttpError(400, `use "Sign in with ${p.name}" to connect a real account`);
   let secret: string | null = null, demo = 1, label = 'Demo connection';
   if (p.auth === 'api_key' && c.body.key) {
     secret = str(c.body.key, 'key', 2000);
@@ -400,7 +486,40 @@ route('GET', '/api/billing', 'user', (c) => {
   return { plan: planById(w.plan), plans: PLANS.filter((p) => p.id !== 'trial'), credits: balance(c.db, c.ws!), runsThisMonth: runsThisMonth(c.db, c.ws!), byok: keysFor(c.db, c.ws!).byok,
     ledger: c.db.prepare('SELECT delta, reason, created_at FROM ledger WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50').all(c.ws!) };
 });
+const ownerOnly = (c: Ctx) => { if (c.user.role !== 'owner') throw new HttpError(403, 'only the workspace owner can do this'); };
+
+// ---------- team ----------
+route('GET', '/api/team', 'user', (c) => ({
+  members: c.db.prepare('SELECT u.id, u.name, u.email, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY m.role DESC, u.name').all(c.ws!),
+  invites: c.db.prepare('SELECT id, email, role, created_at FROM invites WHERE workspace_id = ? AND accepted_at IS NULL AND created_at > ? ORDER BY created_at DESC').all(c.ws!, Date.now() - INVITE_DAYS * 86400000),
+  seats: planById((c.db.prepare('SELECT plan FROM workspaces WHERE id = ?').get(c.ws!) as any).plan).users,
+}));
+route('POST', '/api/team/invites', 'user', (c) => {
+  ownerOnly(c);
+  const email = typeof c.body.email === 'string' && c.body.email.trim() ? c.body.email.trim().toLowerCase() : null;
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'enter a valid email');
+  const role = c.body.role === 'owner' ? 'owner' : 'member';
+  const seats = planById((c.db.prepare('SELECT plan FROM workspaces WHERE id = ?').get(c.ws!) as any).plan).users;
+  const used = Number((c.db.prepare('SELECT COUNT(*) AS n FROM members WHERE workspace_id = ?').get(c.ws!) as any).n) + Number((c.db.prepare('SELECT COUNT(*) AS n FROM invites WHERE workspace_id = ? AND accepted_at IS NULL AND created_at > ?').get(c.ws!, Date.now() - INVITE_DAYS * 86400000) as any).n);
+  if (used >= seats) throw new HttpError(402, `your plan includes ${seats} ${seats === 1 ? 'user' : 'users'}; upgrade to add more`);
+  const tok = token();
+  c.db.prepare('INSERT INTO invites (id, token_hash, workspace_id, email, role, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id('inv'), sha256(tok), c.ws!, email, role, c.user.id, Date.now());
+  audit(c.db, c.ws!, c.user.id, 'team.invited', { email, role });
+  return { link: `${(process.env.KARYA_PUBLIC_URL ?? '').replace(/\/$/, '')}/signup?invite=${tok}`, expiresInDays: INVITE_DAYS };
+});
+route('DELETE', '/api/team/invites/:id', 'user', (c) => { ownerOnly(c); c.db.prepare('DELETE FROM invites WHERE id = ? AND workspace_id = ?').run(c.params.id, c.ws!); return { ok: true }; });
+route('DELETE', '/api/team/members/:userId', 'user', (c) => {
+  ownerOnly(c);
+  if (c.params.userId === c.user.id) throw new HttpError(400, "you can't remove yourself");
+  const r = c.db.prepare('DELETE FROM members WHERE user_id = ? AND workspace_id = ?').run(c.params.userId, c.ws!);
+  if (!r.changes) throw new HttpError(404, 'not a member of this workspace');
+  c.db.prepare('DELETE FROM sessions WHERE user_id = ? AND workspace_id = ?').run(c.params.userId, c.ws!);
+  audit(c.db, c.ws!, c.user.id, 'team.removed', { userId: c.params.userId });
+  return { ok: true };
+});
+
 route('POST', '/api/billing/plan', 'user', (c) => {
+  ownerOnly(c);
   // Production: Razorpay/Stripe checkout first, webhook confirms, then this runs.
   const plan = planById(str(c.body.plan, 'plan', 20));
   if (plan.id === 'trial') throw new HttpError(400, 'pick a paid plan');
@@ -410,6 +529,7 @@ route('POST', '/api/billing/plan', 'user', (c) => {
   return { plan };
 });
 route('POST', '/api/billing/topup', 'user', (c) => {
+  ownerOnly(c);
   const packs = Math.max(1, Math.min(20, Number(c.body.packs ?? 1)));
   ledgerAdd(c.db, c.ws!, packs * 1000, `Top-up: ${packs} × 1,000 credits (Rs ${packs * 500})`);
   return { credits: balance(c.db, c.ws!) };
@@ -449,7 +569,7 @@ route('POST', '/hooks/:automationId', 'none', (c) => {
   const given = Buffer.from(String(c.req.headers['x-karya-secret'] ?? ''));
   const want = Buffer.from(a?.webhook_secret ?? 'x');
   if (!a || given.length !== want.length || !timingSafeEqual(given, want)) throw new HttpError(401, 'bad webhook secret');
-  if (!allow(`hook:${a.workspace_id}`, 300)) throw new HttpError(429, 'slow down');
+  if (!allow(c.db, `hook:${a.workspace_id}`, 300)) throw new HttpError(429, 'slow down');
   return { runId: startRun(c.db, a.workspace_id, c.params.automationId, c.body ?? {}) };
 });
 
@@ -473,7 +593,7 @@ const RAW = Symbol('raw response already sent');
 async function uploadAudio(db: DB, req: IncomingMessage, automationId: string, q: URLSearchParams) {
   const s = sessionUser(db, req);
   if (!s) throw new HttpError(401, 'please sign in');
-  if (!allow(`ws:${s.ws}`, 600)) throw new HttpError(429, 'too many requests');
+  if (!allow(db, `ws:${s.ws}`, 600)) throw new HttpError(429, 'too many requests');
   const mime = String(req.headers['content-type'] ?? '');
   if (!audioMimeOk(mime)) throw new HttpError(415, 'send an audio file (OGG, MP3, M4A, WAV, WebM, AMR or FLAC)');
   const a = db.prepare('SELECT * FROM automations WHERE id = ? AND workspace_id = ?').get(automationId, s.ws) as any;
@@ -481,7 +601,7 @@ async function uploadAudio(db: DB, req: IncomingMessage, automationId: string, q
   if (templateById(a.template_id)?.pattern !== 'voice') throw new HttpError(400, 'this automation does not take voice notes');
   let size = 0; const parts: Buffer[] = [];
   for await (const ch of req) { size += ch.length; if (size > MAX_AUDIO_BYTES) throw new HttpError(413, 'audio is larger than 25 MB'); parts.push(ch as Buffer); }
-  const audioId = saveAudio(db, s.ws, Buffer.concat(parts), mime, 'upload');
+  const audioId = await saveAudio(db, s.ws, Buffer.concat(parts), mime, 'upload');
   const w = db.prepare('SELECT plan FROM workspaces WHERE id = ?').get(s.ws) as any;
   const test = !planById(w.plan).features.includes('transcription');
   const input: Record<string, unknown> = { id: audioId, audioId, from: (q.get('from') ?? '').slice(0, 120), channel: 'upload' };
@@ -515,14 +635,15 @@ export function makeServer(db: DB) {
     try {
       const up = req.method === 'POST' && url.pathname.match(/^\/api\/automations\/([^/]+)\/audio$/);
       if (up) return send(200, await uploadAudio(db, req, decodeURIComponent(up[1]), url.searchParams));
+      if (url.pathname === '/healthz') return send(200, health(db));
       if (url.pathname.startsWith('/mcp/')) return await handleMcp(db, req, res, url.pathname.split('/')[2], await readBody(req));
       const m = match(req.method ?? 'GET', url.pathname);
       if (!m) {
         if (req.method === 'GET' && !url.pathname.startsWith('/api/') && serveStatic(url.pathname, res)) return;
         return send(404, { error: 'not found' });
       }
-      const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '');
-      if (url.pathname.startsWith('/api/auth/') && !allow(`auth:${ip}`, 20)) throw new HttpError(429, 'too many attempts, wait a minute');
+      const ip = clientIp(req);
+      if (url.pathname.startsWith('/api/auth/') && req.method === 'POST' && !allow(db, `auth:${ip}`, 20)) throw new HttpError(429, 'too many attempts, wait a minute');
       if (req.method !== 'GET' && url.pathname.startsWith('/api/') && Number(req.headers['content-length'] ?? 0) > 0 && !String(req.headers['content-type']).startsWith('application/json')) throw new HttpError(415, 'send JSON');
       const c: Ctx = { req, res, db, body: req.method === 'GET' ? {} : await readBody(req), params: m.params, query: url.searchParams };
       if (m.r.auth !== 'none') {
@@ -530,7 +651,7 @@ export function makeServer(db: DB) {
         if (!s) throw new HttpError(401, 'please sign in');
         if (m.r.auth === 'admin' && !s.user.is_admin) throw new HttpError(403, 'admins only');
         c.user = s.user; c.ws = s.ws;
-        if (!allow(`ws:${s.ws}`, 600)) throw new HttpError(429, 'too many requests');
+        if (!allow(db, `ws:${s.ws}`, 600)) throw new HttpError(429, 'too many requests');
       }
       const out = await m.r.h(c);
       if (out !== RAW) send(200, out);
@@ -542,9 +663,31 @@ export function makeServer(db: DB) {
   });
 }
 
+function health(db: DB) {
+  db.prepare('SELECT 1').get();
+  const q = db.prepare("SELECT SUM(status = 'queued') AS queued, SUM(status = 'running') AS running FROM runs").get() as any;
+  return { ok: true, role: ROLE, queued: Number(q.queued ?? 0), running: Number(q.running ?? 0), worker: workerStats(), storage: storage().kind };
+}
+
+// KARYA_ROLE: "all" (default, one process), "web" (HTTP only) or "worker" (runs only). On the Oracle VM: 1 web + 2 workers.
+const ROLE = (process.env.KARYA_ROLE ?? 'all') as 'all' | 'web' | 'worker';
 if (import.meta.main) {
+  if (process.env.NODE_ENV === 'production' && !process.env.KARYA_PUBLIC_URL) console.warn('KARYA_PUBLIC_URL is not set: CRM sign-in will stay in demo mode');
   const db = openDb();
-  startWorker(db);
   const port = Number(process.env.PORT ?? 8787);
-  makeServer(db).listen(port, () => console.log(`Karya running on http://localhost:${port}`));
+  const server = ROLE !== 'worker' ? makeServer(db).listen(port, () => console.log(`Karya ${ROLE} listening on :${port}`)) : null;
+  if (ROLE !== 'web') { startWorker(db); console.log(`Karya worker started (${workerStats().concurrency} runs at a time)`); }
+  // Worker-only processes still answer health checks on their own port.
+  const probe = ROLE === 'worker' ? createServer((req, res) => { res.writeHead(req.url === '/healthz' ? 200 : 404, { 'content-type': 'application/json' }); res.end(JSON.stringify(health(db))); }).listen(port) : null;
+  let closing = false;
+  const shutdown = async (sig: string) => {
+    if (closing) return; closing = true;
+    console.log(`${sig}: finishing runs in progress, then stopping`);
+    server?.close(); probe?.close();
+    await stopWorker(30_000);
+    db.close();
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
 }

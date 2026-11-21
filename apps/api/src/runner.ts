@@ -3,12 +3,12 @@
 import {
   executeGraph, newRunState, runAiStep, executeAction, templateById, planById, creditsFor, search, learnFromEdit,
   applyRule, PROMOTE_AFTER, ACTIONS, type BrandProfile, type RunState, type GraphNode, type Keys, type Chunk,
-  transcribeAudio, fetchAudio, complete, parseJson, applyFieldMap, crmPayload, defaultFieldMap, CREDIT_WEIGHTS, type FieldMap, type SpeechResult,
+  transcribeAudio, fetchAudio, complete, parseJson, CrmClient, saveRecord, oauthApp, type CrmProvider, type CrmTokens, applyFieldMap, crmPayload, defaultFieldMap, CREDIT_WEIGHTS, type FieldMap, type SpeechResult,
 } from '../../../packages/core/src/index.ts';
-import { mkdirSync, writeFileSync, readFileSync, unlinkSync, existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { storageFromEnv, type Storage } from './storage.ts';
+import { hostname } from 'node:os';
 import { type DB, now } from './db.ts';
-import { id, open } from './crypto.ts';
+import { id, open, seal } from './crypto.ts';
 
 export const DEFAULT_BRAND = (name: string): BrandProfile => ({ businessName: name, voice: 'Warm, clear and concise', language: 'english', signoff: `Team ${name.split(' ')[0]}`, banned: [], rules: ['Never promise prices, dates or offers that are not in the facts'], facts: [], examples: [] });
 
@@ -65,6 +65,8 @@ export function startRun(db: DB, ws: string, automationId: string, input: Record
   const runId = id('run');
   const state = newRunState(input);
   if (tpl?.pattern === 'voice') state.vars.__fieldMap = fieldMapFor(a);
+  if (tpl?.pattern === 'orchestrate') state.vars.__catalogue = (db.prepare("SELECT template_id FROM automations WHERE workspace_id = ? AND status = 'active' AND id != ?").all(ws, a.id) as any[])
+    .map((r) => templateById(r.template_id)).filter((t) => t && t.pattern !== 'orchestrate').map((t) => ({ id: t!.id, name: t!.name, outcome: t!.outcome }));
   db.prepare('INSERT INTO runs (id, workspace_id, automation_id, status, state, test, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(runId, ws, automationId, 'queued', JSON.stringify(state), opts.test ? 1 : 0, now(), now());
   kick(db);
@@ -72,40 +74,50 @@ export function startRun(db: DB, ws: string, automationId: string, input: Record
 }
 
 // ---------- voice notes: audio files, field maps ----------
-export const FILES_DIR = resolve(process.env.KARYA_FILES ?? 'data/files');
 export const MAX_AUDIO_BYTES = 25_000_000;
 const EXT: Record<string, string> = { 'audio/ogg': 'ogg', 'audio/opus': 'opus', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/webm': 'webm', 'audio/amr': 'amr', 'audio/flac': 'flac', 'video/webm': 'webm', 'application/octet-stream': 'bin' };
 export const audioMimeOk = (m: string) => m.split(';')[0].trim() in EXT;
+let store: Storage | null = null;
+export const storage = () => (store ??= storageFromEnv());
+export const setStorage = (s: Storage) => { store = s; };
 
-export function saveAudio(db: DB, ws: string, data: Buffer, mime: string, source: string): string {
+export async function saveAudio(db: DB, ws: string, data: Buffer, mime: string, source: string): Promise<string> {
   if (!data.length) throw Object.assign(new Error('the audio file is empty'), { status: 400 });
   if (data.length > MAX_AUDIO_BYTES) throw Object.assign(new Error('audio is larger than 25 MB'), { status: 413 });
   const m = mime.split(';')[0].trim();
   const fid = id('aud');
-  const dir = join(FILES_DIR, ws);
-  mkdirSync(dir, { recursive: true });
-  const path = join(dir, `${fid}.${EXT[m] ?? 'bin'}`);
-  writeFileSync(path, data, { mode: 0o600 });
-  db.prepare('INSERT INTO audio_files (id, workspace_id, mime, bytes, path, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(fid, ws, m, data.length, path, source, now());
+  const key = `${ws}/${fid}.${EXT[m] ?? 'bin'}`;
+  await storage().put(key, data, m);
+  db.prepare('INSERT INTO audio_files (id, workspace_id, mime, bytes, path, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(fid, ws, m, data.length, key, source, now());
   return fid;
 }
 
-export function readAudio(db: DB, ws: string, fid: string): { data: Buffer; mime: string } | null {
+export async function readAudio(db: DB, ws: string, fid: string): Promise<{ data: Buffer; mime: string } | null> {
   const r = db.prepare('SELECT path, mime FROM audio_files WHERE id = ? AND workspace_id = ?').get(fid, ws) as any;
-  if (!r || !existsSync(r.path)) return null;
-  return { data: readFileSync(r.path), mime: r.mime };
+  if (!r) return null;
+  const data = await storage().get(r.path);
+  return data ? { data, mime: r.mime } : null;
 }
 
 /** Delete audio older than each workspace's retention setting (default 90 days). Transcripts stay in the run. */
-export function purgeAudio(db: DB) {
+export async function purgeAudio(db: DB) {
   for (const w of db.prepare('SELECT id, settings FROM workspaces').all() as any[]) {
     const days = Number(JSON.parse(w.settings || '{}').audioRetentionDays ?? 90);
     const cutoff = new Date(Date.now() - days * 86400000).toISOString();
     for (const f of db.prepare('SELECT id, path FROM audio_files WHERE workspace_id = ? AND created_at < ?').all(w.id, cutoff) as any[]) {
-      try { unlinkSync(f.path); } catch { /* already gone */ }
+      await storage().del(f.path);
       db.prepare('DELETE FROM audio_files WHERE id = ?').run(f.id);
     }
   }
+}
+
+/** A live CRM session for this workspace, or null when the CRM isn't really connected (demo). Refreshed tokens are saved. */
+export function crmClientFor(db: DB, ws: string, provider: CrmProvider): CrmClient | null {
+  const app = oauthApp(provider);
+  const c = db.prepare("SELECT secret_enc, demo FROM connections WHERE workspace_id = ? AND provider = ? AND status = 'connected'").get(ws, provider) as any;
+  if (!app || !c || c.demo === 1 || !c.secret_enc) return null;
+  const tokens = JSON.parse(open(ws, c.secret_enc)) as CrmTokens;
+  return new CrmClient(tokens, app, (t) => db.prepare('UPDATE connections SET secret_enc = ? WHERE workspace_id = ? AND provider = ?').run(seal(ws, JSON.stringify(t)), ws, provider));
 }
 
 export function fieldMapFor(a: any): FieldMap {
@@ -163,6 +175,25 @@ export async function processRun(db: DB, runId: string): Promise<void> {
     doAction: async (name, args, idem) => {
       const prior = db.prepare('SELECT result FROM idempotency WHERE workspace_id = ? AND key = ?').get(ws, `${runId}:${idem}`) as any;
       if (prior) return JSON.parse(prior.result);               // exactly-once: a retry never sends twice
+      // A record for a really connected Zoho / HubSpot goes to the CRM's API.
+      if (name === 'crm.upsert_record' && (args.provider === 'zoho_crm' || args.provider === 'hubspot')) {
+        const client = crmClientFor(db, ws, args.provider);
+        if (client) {
+          const parse = (v: unknown) => { try { return JSON.parse(String(v)); } catch { return {}; } };
+          const sp = (state.vars.speech ?? {}) as any;
+          const saved = await saveRecord(client, {
+            object: args.object, properties: parse(args.payload), dedupeBy: args.dedupeBy || 'none', phone: args.to || undefined, email: args.email || undefined,
+            description: sp.native ? `Voice note (${sp.languageName}): ${sp.native}\nEnglish: ${sp.english}\nStage: ${args.stage}` : undefined,
+          });
+          const fields = parse(args.fields) as Record<string, unknown>;
+          db.prepare('INSERT INTO outbox (id, workspace_id, run_id, channel, to_addr, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id('ob'), ws, runId, 'crm', `${client.t.account ?? args.provider} · ${saved.module} #${saved.id}`,
+            [`${args.object} ${saved.action} · ${args.stage}`, ...Object.entries(fields).filter(([, v]) => v !== '').map(([k, v]) => `${k}: ${v}`)].join('\n'), now());
+          const res = { ...saved, live: true };
+          db.prepare('INSERT INTO idempotency (workspace_id, key, result, created_at) VALUES (?, ?, ?, ?)').run(ws, `${runId}:${idem}`, JSON.stringify(res), now());
+          db.prepare('UPDATE connections SET last_used_at = ? WHERE workspace_id = ? AND provider = ?').run(now(), ws, args.provider);
+          return res;
+        }
+      }
       const conn = connected.get(ACTIONS[name].provider);
       const res = await executeAction(name, args, {
         demo: !conn || conn.demo === 1,
@@ -173,14 +204,20 @@ export async function processRun(db: DB, runId: string): Promise<void> {
       if (conn) db.prepare('UPDATE connections SET last_used_at = ? WHERE workspace_id = ? AND provider = ?').run(now(), ws, ACTIONS[name].provider);
       return res;
     },
+    handoff: async (ids, input) => ids.map((templateId) => {
+      const target = db.prepare("SELECT id FROM automations WHERE workspace_id = ? AND template_id = ? AND status = 'active'").get(ws, templateId) as any;
+      if (!target) return { templateId, skipped: 'not switched on' };
+      try { return { templateId, runId: startRun(db, ws, target.id, { ...input, parentRun: runId }, { test: row.test === 1 }) }; }
+      catch (e: any) { return { templateId, skipped: e.message }; }
+    }),
     speech: async (_node, s) => {
       // Sarvam key: the workspace's own connection first, then the platform key; none = demo.
       const own = connected.get('sarvam')?.secret_enc ? open(ws, connected.get('sarvam').secret_enc) : undefined;
       const sarvamKey = own ?? process.env.SARVAM_API_KEY;
       let audio: Buffer | null = null;
-      if (s.input.audioId) audio = readAudio(db, ws, String(s.input.audioId))?.data ?? null;
-      else if (typeof s.input.audioUrl === 'string') { audio = await fetchAudio(s.input.audioUrl); s.input.audioId = saveAudio(db, ws, audio, 'application/octet-stream', 'link'); }
-      else if (typeof s.input.audioBase64 === 'string') { audio = Buffer.from(s.input.audioBase64, 'base64'); s.input.audioId = saveAudio(db, ws, audio, 'application/octet-stream', 'webhook'); delete s.input.audioBase64; }
+      if (s.input.audioId) audio = (await readAudio(db, ws, String(s.input.audioId)))?.data ?? null;
+      else if (typeof s.input.audioUrl === 'string') { audio = await fetchAudio(s.input.audioUrl); s.input.audioId = await saveAudio(db, ws, audio, 'application/octet-stream', 'link'); }
+      else if (typeof s.input.audioBase64 === 'string') { audio = Buffer.from(s.input.audioBase64, 'base64'); s.input.audioId = await saveAudio(db, ws, audio, 'application/octet-stream', 'webhook'); delete s.input.audioBase64; }
       if (s.input.audioId && !audio) throw new Error('the audio file is no longer available');
       const r: SpeechResult = await transcribeAudio(audio, {
         sarvamKey, demoSample: s.input.demoSample ? String(s.input.demoSample) : undefined,
@@ -230,7 +267,7 @@ export function decideApproval(db: DB, ws: string, approvalId: string, d: Decisi
     const bad = applied.issues.filter((i) => !/not heard/.test(i.problem));
     if (bad.length) throw Object.assign(new Error(`${fm.fields.find((f) => f.key === bad[0].field)?.label ?? bad[0].field}: ${bad[0].problem}`), { status: 400 });
     if (applied.missing.length) throw Object.assign(new Error(`${fm.fields.find((f) => f.key === applied.missing[0])?.label ?? applied.missing[0]} is required`), { status: 400 });
-    state.vars.crm = { ...applied, payload: crmPayload(fm, applied.fields), webhookUrl: applied.destination.type === 'webhook' ? applied.destination.url : '' };
+    state.vars.crm = { ...applied, payload: crmPayload(fm, applied.fields, applied.stage), provider: applied.destination.type === 'crm' ? applied.destination.provider : 'webhook', webhookUrl: applied.destination.type === 'webhook' ? applied.destination.url : '' };
     d.text = applied.text;
   }
   const finalText = d.text ?? ap.draft;
@@ -266,25 +303,69 @@ function learn(db: DB, ws: string, draft: string, sent: string, remember: boolea
   return promoted;
 }
 
-// Worker: one run at a time per process; picks queued runs and waits whose time has come.
-let busy = false;
+// Worker pool. Runs are claimed with one atomic UPDATE, so several worker processes can share the database
+// (Oracle VM: 1 web + N workers). Each worker runs up to KARYA_WORKER_CONCURRENCY runs at once (they mostly wait on AI APIs).
+const WORKER_ID = `${hostname()}:${process.pid}`;
+const CONCURRENCY = Math.max(1, Number(process.env.KARYA_WORKER_CONCURRENCY ?? 4));
+const STALE_MS = 30 * 60_000;   // a run that made no progress for 30 min belonged to a worker that died
+let active = 0, ticking = false, lastDb: DB | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
-export function kick(db: DB) { setImmediate(() => tick(db)); }
-export async function tick(db: DB) {
-  if (busy) return;
-  busy = true;
-  try {
-    for (;;) {
-      const r = db.prepare("SELECT id FROM runs WHERE status = 'queued' OR (status = 'waiting' AND resume_at <= ?) ORDER BY updated_at LIMIT 1").get(Date.now()) as any;
-      if (!r) break;
-      try { await processRun(db, r.id); } catch (e) { db.prepare("UPDATE runs SET status='failed', updated_at=? WHERE id=?").run(now(), r.id); console.error('run failed', r.id, e); }
-    }
-  } finally { busy = false; }
-}
 let purger: ReturnType<typeof setInterval> | null = null;
-export function startWorker(db: DB) { timer ??= setInterval(() => tick(db), 1000); purger ??= setInterval(() => { try { purgeAudio(db); } catch (e) { console.error('audio purge', e); } }, 3600_000); }
-export function stopWorker() { if (timer) clearInterval(timer); if (purger) clearInterval(purger); timer = null; purger = null; }
-export const idle = async () => { while (busy) await new Promise((r) => setTimeout(r, 10)); };
+
+export function claimRun(db: DB): string | null {
+  const r = db.prepare(`UPDATE runs SET status = 'running', claimed_by = ?, updated_at = ?
+    WHERE id = (SELECT id FROM runs WHERE status = 'queued' OR (status = 'waiting' AND resume_at <= ?) ORDER BY updated_at LIMIT 1)
+    AND status IN ('queued', 'waiting') RETURNING id`).get(WORKER_ID, now(), Date.now()) as any;
+  return r?.id ?? null;
+}
+
+export function requeueStale(db: DB): number {
+  return Number(db.prepare("UPDATE runs SET status = 'queued', updated_at = ? WHERE status = 'running' AND updated_at < ?").run(now(), new Date(Date.now() - STALE_MS).toISOString()).changes);
+}
+
+// A web-only process queues runs and leaves them to the worker processes.
+const INLINE = (process.env.KARYA_ROLE ?? 'all') !== 'web';
+export function kick(db: DB) { if (INLINE) setImmediate(() => tick(db)); }
+export async function tick(db: DB) {
+  lastDb = db;
+  if (ticking) return;
+  ticking = true;
+  try {
+    while (active < CONCURRENCY && !stopping) {
+      const runId = claimRun(db);
+      if (!runId) break;
+      active++;
+      processRun(db, runId)
+        .catch((e) => { db.prepare("UPDATE runs SET status='failed', updated_at=? WHERE id=?").run(now(), runId); console.error('run failed', runId, e); })
+        .finally(() => { active--; kick(db); });
+    }
+  } finally { ticking = false; }
+}
+let stopping = false;
+export function startWorker(db: DB) {
+  stopping = false;
+  requeueStale(db);
+  timer ??= setInterval(() => tick(db), 1000);
+  purger ??= setInterval(() => {
+    try { requeueStale(db); db.prepare('DELETE FROM rate_limits WHERE at < ?').run(Date.now() - 3600_000); void purgeAudio(db).catch((e) => console.error('audio purge', e)); } catch (e) { console.error('housekeeping', e); }
+  }, 300_000);
+}
+/** Stop taking new runs and wait (up to `ms`) for the ones in flight. */
+export async function stopWorker(ms = 0) {
+  stopping = true;
+  if (timer) clearInterval(timer); if (purger) clearInterval(purger); timer = null; purger = null;
+  const until = Date.now() + ms;
+  while (active > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+}
+export const workerStats = () => ({ active, concurrency: CONCURRENCY });
+/** For tests and shutdown: wait until nothing is running and nothing is queued. */
+export const idle = async () => {
+  for (;;) {
+    while (active > 0 || ticking) await new Promise((r) => setTimeout(r, 5));
+    if (lastDb && !stopping && lastDb.prepare("SELECT 1 FROM runs WHERE status = 'queued' LIMIT 1").get()) { await tick(lastDb); if (active === 0) break; continue; }
+    break;
+  }
+};
 
 const MINUTES_SAVED: Record<string, number> = { respond: 4, capture: 3, remind: 5, document: 6, report: 30, monitor: 10, schedule: 5, transcribe: 15, publish: 10, campaign: 30 };
 

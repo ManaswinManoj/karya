@@ -129,11 +129,32 @@ const OBJECTS = ['lead', 'contact', 'deal', 'ticket', 'order', 'appointment'];
 const OPS: [string, string][] = [['eq', 'is'], ['contains', 'contains'], ['gte', 'is at least'], ['lte', 'is at most'], ['filled', 'is filled in']];
 const keyOf = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
 
+// CRM layouts already read this session, so saving (which re-renders the editor) keeps the dropdowns.
+const crmCache = new Map<string, any>();
+
 export function FieldMapEditor({ automationId, initial, presets, onSaved }: { automationId: string; initial: any; presets: any[]; onSaved: () => void }) {
   const toast = useToast();
   const [m, setM] = useState<any>(() => structuredClone(initial));
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const [crm, setCrmState] = useState<{ source: string; fields: any[]; provider: string } | null>(() => crmCache.get(automationId) ?? null); const [reading, setReading] = useState(false);
+  const setCrm = (v: any) => { crmCache.set(automationId, v); setCrmState(v); };
   const dirty = JSON.stringify(m) !== JSON.stringify(initial);
+  const crmName = m.destination.type === 'crm' ? ({ zoho_crm: 'Zoho CRM', hubspot: 'HubSpot', gsheets: 'Google Sheets' } as Record<string, string>)[m.destination.provider] : '';
+  const readFields = async () => {
+    setReading(true); setErr('');
+    try {
+      const r = await api(`/api/automations/${automationId}/crm-fields`);
+      setCrm(r);
+      // Fill in suggested CRM names only where the business hasn't chosen one.
+      setM((cur: any) => ({ ...cur, fields: cur.fields.map((f: any) => (f.crmField || !r.suggested[f.key] ? f : { ...f, crmField: r.suggested[f.key] })) }));
+      toast({ text: r.source === 'live' ? `Read ${r.fields.length} fields from your ${crmName}.` : `Showing a sample ${crmName} layout. Connect ${crmName} to read your real fields.` });
+    } catch (e: any) { setErr(e.message); } finally { setReading(false); }
+  };
+  const mapped = new Set([...m.fields.map((f: any) => f.crmField).filter(Boolean), ...Object.keys(m.constants ?? {}), ...(m.stageField ? [m.stageField] : [])]);
+  const missingRequired = (crm?.fields ?? []).filter((f) => f.required && !mapped.has(f.name));
+  const stageOptions: string[] | undefined = crm?.fields.find((f) => f.name === m.stageField)?.options;
+  const badStages = stageOptions ? [m.defaultStage, ...m.stages.map((x: any) => x.stage)].filter((x: string) => !stageOptions.includes(x)) : [];
+  const setConst = (k: string, v: string) => { const c = { ...(m.constants ?? {}) }; if (v === '') delete c[k]; else c[k] = v; setM({ ...m, constants: c }); };
   const setField = (i: number, patch: any) => setM({ ...m, fields: m.fields.map((f: any, j: number) => (j === i ? { ...f, ...patch } : f)) });
   const save = async () => {
     setBusy(true); setErr('');
@@ -162,13 +183,22 @@ export function FieldMapEditor({ automationId, initial, presets, onSaved }: { au
       </div>
       {m.destination.type === 'webhook' && <div className="field" style={{ marginTop: 10 }}><label htmlFor="fm-url">Webhook address</label><input id="fm-url" type="url" placeholder="https://hooks.zapier.com/…" value={m.destination.url} onChange={(e) => setM({ ...m, destination: { type: 'webhook', url: e.target.value } })} /><div className="hint">Karya POSTs JSON with the fields, the stage and both transcripts. Works with Zapier, Make, n8n or your CRM's API.</div></div>}
     </fieldset>
+    {m.destination.type === 'crm' && m.destination.provider !== 'gsheets' && <div className="sunk" style={{ marginBottom: 16 }}>
+      <div className="row between"><span><b>Match your {crmName} fields</b><br /><span className="muted" style={{ fontSize: '.88rem' }}>Karya reads your {crmName} layout and suggests where each detail goes.</span></span>
+        <button className="sm" onClick={readFields} disabled={reading}>{reading && <span className="spinner" aria-hidden />}{crm ? 'Read again' : `Read fields from ${crmName}`}</button></div>
+      {crm && <p className="muted" style={{ fontSize: '.86rem', margin: '8px 0 0' }}>{crm.source === 'live' ? `Live from your ${crmName}: ${crm.fields.length} fields.` : `Sample layout. Connect ${crmName} in Connections to use your real fields.`}</p>}
+      {missingRequired.length > 0 && <div style={{ marginTop: 10 }} role="status"><b style={{ color: 'var(--warn)' }}>⚠ {crmName} requires {missingRequired.map((f) => f.label).join(', ')}.</b> Map a field to {missingRequired.length > 1 ? 'them' : 'it'} below, or set a fixed value:
+        <div className="stack" style={{ marginTop: 8 }}>{missingRequired.map((f) => <div key={f.name} className="row" style={{ gap: 8 }}><label htmlFor={`k-${f.name}`} style={{ margin: 0, minWidth: 120 }}>{f.label}</label><input id={`k-${f.name}`} placeholder="e.g. Individual" style={{ maxWidth: 260 }} onBlur={(e) => e.target.value && setConst(f.name, e.target.value)} /></div>)}</div></div>}
+    </div>}
     <h3>Fields</h3>
     <div className="stack">{m.fields.map((f: any, i: number) => <div key={i} className="sunk">
       <div className="grid2" style={{ gap: 10 }}>
         <div><label htmlFor={`fl-${i}`}>Field</label><input id={`fl-${i}`} value={f.label} onChange={(e) => setField(i, { label: e.target.value, ...(f._new ? { key: keyOf(e.target.value) } : {}) })} /></div>
         <div><label htmlFor={`ft-${i}`}>Type</label><select id={`ft-${i}`} value={f.type} onChange={(e) => setField(i, { type: e.target.value, options: e.target.value === 'enum' ? f.options ?? [] : undefined })}>{TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
         {f.type === 'enum' && <div><label htmlFor={`fo-${i}`}>Options (comma separated)</label><input id={`fo-${i}`} value={(f.options ?? []).join(', ')} onChange={(e) => setField(i, { options: e.target.value.split(',').map((s: string) => s.trim()) })} /></div>}
-        <div><label htmlFor={`fc-${i}`}>Name in your CRM <span className="muted" style={{ fontWeight: 400 }}>(optional)</span></label><input id={`fc-${i}`} value={f.crmField ?? ''} placeholder={f.key} onChange={(e) => setField(i, { crmField: e.target.value || undefined })} /></div>
+        <div><label htmlFor={`fc-${i}`}>Saved in {crmName || 'your CRM'} as</label>{crm
+          ? <select id={`fc-${i}`} value={f.crmField ?? ''} onChange={(e) => setField(i, { crmField: e.target.value || undefined })}><option value="">— not saved —</option>{crm.fields.map((c) => <option key={c.name} value={c.name}>{c.label}{c.required ? ' *' : ''}</option>)}</select>
+          : <input id={`fc-${i}`} value={f.crmField ?? ''} placeholder={f.key} onChange={(e) => setField(i, { crmField: e.target.value || undefined })} />}</div>
       </div>
       <div className="row between" style={{ marginTop: 8 }}>
         <label className="check"><input type="checkbox" checked={!!f.required} onChange={(e) => setField(i, { required: e.target.checked })} />Required</label>
@@ -176,23 +206,50 @@ export function FieldMapEditor({ automationId, initial, presets, onSaved }: { au
       </div>
     </div>)}</div>
     <button className="sm" style={{ marginTop: 10 }} onClick={() => setM({ ...m, fields: [...m.fields, { key: '', label: '', type: 'text', _new: true }] })}>+ Add a field</button>
+    <h3 style={{ marginTop: 20 }}>Always set</h3>
+    <p className="muted" style={{ fontSize: '.88rem', marginTop: 0 }}>Fixed values on every record, e.g. Lead Source = Voice Note.</p>
+    <div className="stack">{Object.entries(m.constants ?? {}).map(([k, v]) => <div key={k} className="row" style={{ gap: 8 }}>
+      <code>{crm?.fields.find((f) => f.name === k)?.label ?? k}</code><span>=</span>
+      <label className="sr-only" htmlFor={`cv-${k}`}>Value for {k}</label><input id={`cv-${k}`} value={String(v)} onChange={(e) => setConst(k, e.target.value)} style={{ maxWidth: 220 }} />
+      <button className="sm ghost danger" onClick={() => setConst(k, '')} aria-label={`Remove ${k}`}>×</button></div>)}</div>
+    <AddConstant crm={crm?.fields} onAdd={setConst} />
     <h3 style={{ marginTop: 20 }}>Pipeline stage</h3>
+    {crm && <div className="field" style={{ maxWidth: 360 }}><label htmlFor="fm-sf">Stage goes into</label><select id="fm-sf" value={m.stageField ?? ''} onChange={(e) => setM({ ...m, stageField: e.target.value || undefined })}><option value="">— only in the description —</option>{crm.fields.filter((f) => f.type === 'enum').map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}</select>{stageOptions && <div className="hint">Stages below must be one of: {stageOptions.join(', ')}</div>}</div>}
     <div className="stack">{m.stages.map((s: any, i: number) => <div key={i} className="row" style={{ gap: 8 }}>
       <span>If</span>
       <label className="sr-only" htmlFor={`sf-${i}`}>Field</label><select id={`sf-${i}`} value={s.field} onChange={(e) => setM({ ...m, stages: m.stages.map((x: any, j: number) => (j === i ? { ...x, field: e.target.value } : x)) })} style={{ width: 'auto' }}>{m.fields.map((f: any) => <option key={f.key || f.label} value={f.key}>{f.label}</option>)}</select>
       <label className="sr-only" htmlFor={`so-${i}`}>Condition</label><select id={`so-${i}`} value={s.op} onChange={(e) => setM({ ...m, stages: m.stages.map((x: any, j: number) => (j === i ? { ...x, op: e.target.value } : x)) })} style={{ width: 'auto' }}>{OPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       {s.op !== 'filled' && <><label className="sr-only" htmlFor={`sv-${i}`}>Value</label><input id={`sv-${i}`} value={s.value ?? ''} onChange={(e) => setM({ ...m, stages: m.stages.map((x: any, j: number) => (j === i ? { ...x, value: e.target.value } : x)) })} style={{ width: 140 }} /></>}
       <span>then stage</span>
-      <label className="sr-only" htmlFor={`ss-${i}`}>Stage</label><input id={`ss-${i}`} value={s.stage} onChange={(e) => setM({ ...m, stages: m.stages.map((x: any, j: number) => (j === i ? { ...x, stage: e.target.value } : x)) })} style={{ width: 140 }} />
+      <label className="sr-only" htmlFor={`ss-${i}`}>Stage</label>{stageOptions
+        ? <select id={`ss-${i}`} value={s.stage} onChange={(e) => setM({ ...m, stages: m.stages.map((x: any, j: number) => (j === i ? { ...x, stage: e.target.value } : x)) })} style={{ width: 'auto' }}>{!stageOptions.includes(s.stage) && <option value={s.stage}>{s.stage} (not in CRM)</option>}{stageOptions.map((o) => <option key={o}>{o}</option>)}</select>
+        : <input id={`ss-${i}`} value={s.stage} onChange={(e) => setM({ ...m, stages: m.stages.map((x: any, j: number) => (j === i ? { ...x, stage: e.target.value } : x)) })} style={{ width: 140 }} />}
       <button className="sm ghost danger" onClick={() => setM({ ...m, stages: m.stages.filter((_: any, j: number) => j !== i) })} aria-label="Remove rule">×</button>
     </div>)}</div>
     <div className="row" style={{ marginTop: 10 }}>
       <button className="sm" onClick={() => setM({ ...m, stages: [...m.stages, { field: m.fields[0]?.key, op: 'eq', value: '', stage: 'Hot' }] })}>+ Add a rule</button>
-      <label htmlFor="fm-def" style={{ margin: 0 }}>Otherwise</label><input id="fm-def" value={m.defaultStage} onChange={(e) => setM({ ...m, defaultStage: e.target.value })} style={{ width: 160 }} />
+      <label htmlFor="fm-def" style={{ margin: 0 }}>Otherwise</label>{stageOptions
+        ? <select id="fm-def" value={m.defaultStage} onChange={(e) => setM({ ...m, defaultStage: e.target.value })} style={{ width: 'auto' }}>{!stageOptions.includes(m.defaultStage) && <option value={m.defaultStage}>{m.defaultStage} (not in CRM)</option>}{stageOptions.map((o) => <option key={o}>{o}</option>)}</select>
+        : <input id="fm-def" value={m.defaultStage} onChange={(e) => setM({ ...m, defaultStage: e.target.value })} style={{ width: 160 }} />}
     </div>
     <div className="field" style={{ marginTop: 16, maxWidth: 360 }}><label htmlFor="fm-dd">Match existing customers by</label><select id="fm-dd" value={m.dedupeBy} onChange={(e) => setM({ ...m, dedupeBy: e.target.value })}><option value="phone">Phone number</option><option value="email">Email</option><option value="none">Always create new</option></select></div>
-    <div className="row"><button className="primary" onClick={save} disabled={busy || !dirty}>{busy && <span className="spinner" aria-hidden />}Save CRM fields</button>{dirty && <button className="ghost" onClick={() => setM(structuredClone(initial))}>Discard changes</button>}</div>
+    {badStages.length > 0 && <div className="err" role="alert">{[...new Set(badStages)].join(', ')} {badStages.length > 1 ? "aren't" : "isn't"} a {crm?.fields.find((f) => f.name === m.stageField)?.label} in your {crmName}. Pick from its options above.</div>}
+    <div className="row"><button className="primary" onClick={save} disabled={busy || !dirty || badStages.length > 0}>{busy && <span className="spinner" aria-hidden />}Save CRM fields</button>{dirty && <button className="ghost" onClick={() => setM(structuredClone(initial))}>Discard changes</button>}</div>
   </section>;
+}
+
+function AddConstant({ crm, onAdd }: { crm?: any[]; onAdd: (k: string, v: string) => void }) {
+  const [k, setK] = useState(''); const [v, setV] = useState('');
+  const opts = crm?.find((f) => f.name === k)?.options as string[] | undefined;
+  return <div className="row" style={{ gap: 8, marginTop: 8 }}>
+    <label className="sr-only" htmlFor="ac-k">CRM field</label>{crm
+      ? <select id="ac-k" value={k} onChange={(e) => { setK(e.target.value); setV(''); }} style={{ width: 'auto' }}><option value="">Pick a field…</option>{crm.map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}</select>
+      : <input id="ac-k" placeholder="CRM field, e.g. Lead_Source" value={k} onChange={(e) => setK(e.target.value)} style={{ maxWidth: 220 }} />}
+    <label className="sr-only" htmlFor="ac-v">Value</label>{opts
+      ? <select id="ac-v" value={v} onChange={(e) => setV(e.target.value)} style={{ width: 'auto' }}><option value="">Value…</option>{opts.map((o) => <option key={o}>{o}</option>)}</select>
+      : <input id="ac-v" placeholder="Value" value={v} onChange={(e) => setV(e.target.value)} style={{ maxWidth: 200 }} />}
+    <button className="sm" disabled={!k || !v} onClick={() => { onAdd(k, v); setK(''); setV(''); }}>+ Add</button>
+  </div>;
 }
 
 export { inr };

@@ -55,6 +55,15 @@ const GOALS: { id: string; label: string; sub: string; templates: string[] }[] =
   { id: 'leads', label: 'Win more leads', sub: 'Score, follow up, answer buyers', templates: ['lead-qualification', 'follow-up', 'sales-assistant'] },
   { id: 'paid', label: 'Get paid on time', sub: 'Invoices, reminders, reports', templates: ['payment-reminders', 'invoice-automation', 'report-generator'] },
   { id: 'book', label: 'Fill my calendar', sub: 'Bookings, reminders, reviews', templates: ['appointment-scheduler', 'survey-automation', 'review-manager'] },
+  { id: 'voice', label: 'Turn voice notes into CRM leads', sub: 'Tamil, Hindi or any Indian language', templates: ['voice-to-crm', 'lead-qualification', 'follow-up'] },
+];
+// For voice notes: what kind of business, so the CRM fields and the sample note fit.
+const INDUSTRIES = [
+  { preset: 'real_estate_lead', label: 'Real estate', sample: 'ta', note: 'Tamil property enquiry' },
+  { preset: 'clinic_appointment', label: 'Clinic / healthcare', sample: 'hi', note: 'Hindi appointment request' },
+  { preset: 'order_intake', label: 'Wholesale / orders', sample: 'te', note: 'Telugu order' },
+  { preset: 'sales_lead', label: 'Other sales', sample: 'ta', note: 'Tamil enquiry' },
+  { preset: 'support_ticket', label: 'Customer support', sample: 'hi', note: 'Hindi voice note' },
 ];
 
 export function Onboarding({ me, done }: { me: Me; done: () => void }) {
@@ -62,7 +71,7 @@ export function Onboarding({ me, done }: { me: Me; done: () => void }) {
   const [step, setStep] = useState(0);
   const [text, setText] = useState(''); const [url, setUrl] = useState('');
   const [scan, setScan] = useState<any>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const [goal, setGoal] = useState(GOALS[0]);
+  const [goal, setGoal] = useState(GOALS[0]); const [industry, setIndustry] = useState(INDUSTRIES[0]);
   const [installed, setInstalled] = useState<any[]>([]);
   const { data: conns, reload: reloadConns } = useApi<any[]>(step === 2 ? '/api/connections' : null, [step]);
 
@@ -76,8 +85,14 @@ export function Onboarding({ me, done }: { me: Me; done: () => void }) {
   const install = async () => {
     setBusy(true); setErr('');
     try {
-      const out = [];
+      const out: any[] = [];
       for (const id of goal.templates) out.push(await api('/api/automations', { body: { templateId: id } }));
+      const voice = out.find((a) => a.templateId === 'voice-to-crm');
+      if (voice) {
+        const d = await api(`/api/automations/${voice.id}`);
+        const map = d.presets.find((p: any) => p.id === industry.preset)?.map;
+        if (map) await api(`/api/automations/${voice.id}`, { method: 'PATCH', body: { fieldMap: map } });
+      }
       setInstalled(out); setStep(2);
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
@@ -87,6 +102,13 @@ export function Onboarding({ me, done }: { me: Me; done: () => void }) {
     setBusy(true);
     try {
       const first = installed[0];
+      if (first.templateId === 'voice-to-crm') {
+        // A sample voice note that matches their industry, through the same upload path a real note takes.
+        const res = await fetch(`/api/automations/${first.id}/audio?demo=${industry.sample}&from=${encodeURIComponent('Sample customer')}`, { method: 'POST', headers: { 'content-type': 'audio/ogg' }, body: new Blob(['sample']), credentials: 'same-origin' });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not send the sample voice note');
+        done(); toast({ text: `Karya turned a ${industry.note} into a CRM record. Have a look.` }); go('/app/approvals');
+        return;
+      }
       const t = await api(`/api/templates/${first.templateId}`);
       // A first message that fits *their* business, so the first draft is the "aha", not a stranger's sample.
       const own = { id: 'welcome-1', from: 'priya.customer@gmail.com', subject: 'Prices and timings', text: 'Hi, this is Priya Nair. What are your prices, and are you open this Saturday?', reviewer: 'Priya Nair', rating: 5, ticketId: 'T-1001' };
@@ -128,6 +150,11 @@ export function Onboarding({ me, done }: { me: Me; done: () => void }) {
       <h1 id="s2">What should Karya take off your plate first?</h1>
       <p className="ink2">We'll switch on three automations for this. You can add any of the 52 later.</p>
       <div className="choice" role="group" aria-label="Goal">{GOALS.map((g) => <button key={g.id} aria-pressed={goal.id === g.id} onClick={() => setGoal(g)}><span><b>{g.label}</b><br /><span className="muted" style={{ fontSize: '.88rem', fontWeight: 450 }}>{g.sub}</span></span></button>)}</div>
+      {goal.id === 'voice' && <div className="stack">
+        <h2 style={{ fontSize: '1.1rem', margin: '8px 0 0' }}>What kind of business?</h2>
+        <p className="ink2" style={{ margin: 0 }}>We'll set up the right CRM fields for you. You can change them later.</p>
+        <div className="choice" role="group" aria-label="Industry">{INDUSTRIES.map((x) => <button key={x.preset} aria-pressed={industry.preset === x.preset} onClick={() => setIndustry(x)}>{x.label}</button>)}</div>
+      </div>}
       <button className="primary" onClick={install} disabled={busy}>{busy && <span className="spinner" aria-hidden />}Switch these on</button>
     </section>}
 
@@ -136,9 +163,12 @@ export function Onboarding({ me, done }: { me: Me; done: () => void }) {
       <p className="ink2">One click each. You'll see exactly what Karya can do before you allow it. You can also skip and try with sample data.</p>
       {!conns ? <Loading /> : <div className="stack">{(conns ?? []).filter((p) => needed.includes(p.id)).map((p) => <div key={p.id} className="card row between">
         <div><b>{p.name}</b><div className="muted" style={{ fontSize: '.88rem' }}>{p.scopes?.join(' · ') ?? p.keyHelp}</div></div>
-        {p.connection ? <span className="chip ok"><span className="dot" aria-hidden />Connected</span> : <button className="sm" onClick={() => connect(p.id)}>Connect {p.name.split(' ')[0]}</button>}
+        {p.connection ? <span className="chip ok"><span className="dot" aria-hidden />Connected</span>
+          : p.oauthReady ? <a className="btn sm" href={`/api/oauth/${p.id}/start`}>Sign in with {p.name}</a>
+          : p.id === 'sarvam' ? <span className="chip">Optional · works in demo</span>
+          : <button className="sm" onClick={() => connect(p.id)}>Connect {p.name.split(' ')[0]}</button>}
       </div>)}</div>}
-      <div className="row"><button className="primary" onClick={finish} disabled={busy}>{busy && <span className="spinner" aria-hidden />}Try it with a sample message</button></div>
+      <div className="row"><button className="primary" onClick={finish} disabled={busy}>{busy && <span className="spinner" aria-hidden />}{installed[0]?.templateId === 'voice-to-crm' ? `Try a sample ${industry.note}` : 'Try it with a sample message'}</button></div>
     </section>}
   </main>;
 }

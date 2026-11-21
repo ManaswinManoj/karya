@@ -112,10 +112,21 @@ function summarise(user: string) {
   return { summary: sentences.slice(0, 3).join(' ') || text.slice(0, 280), action_items: sentences.filter((s) => /\b(will|should|need to|must|by (monday|tuesday|wednesday|thursday|friday))\b/i.test(s)).slice(0, 5) };
 }
 
-export function mockComplete(task: TaskClass, _system: string, user: string, keys: string[]): string {
+// Demo planner: score each catalogue entry by the words it shares with the message (plus a few synonyms).
+const SYNONYMS: [RegExp, string][] = [[/quote|price|cost|buy/i, 'proposal quote sales'], [/book|demo|appointment|meeting|visit/i, 'appointment book schedule'], [/invoice|bill|payment|paid/i, 'invoice payment finance'], [/complain|angry|broken|refund/i, 'support ticket complaint'], [/review|rating|stars/i, 'review'], [/lead|interested|enquiry|inquiry/i, 'lead qualification']];
+export function plan(catalogue: string, text: string) {
+  const items = catalogue.split('\n').map((l) => l.match(/^- ([\w-]+): (.*)$/)).filter(Boolean).map((m) => ({ id: m![1], about: m![2].toLowerCase() + ' ' + m![1].replace(/-/g, ' ') }));
+  const words = new Set((text.toLowerCase() + ' ' + SYNONYMS.filter(([re]) => re.test(text)).map(([, w]) => w).join(' ')).match(/[a-z]{4,}/g) ?? []);
+  const scored = items.map((c) => ({ id: c.id, sc: [...words].filter((w) => c.about.includes(w)).length })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc);
+  const targets = scored.slice(0, 3).map((x) => x.id);
+  return { targets, why: targets.length ? `The message mentions ${targets.length > 1 ? 'several things' : 'one thing'} these automations handle.` : 'None of your automations fit this message.', confidence: targets.length ? 0.85 : 0.6 };
+}
+
+export function mockComplete(task: TaskClass, system: string, user: string, keys: string[]): string {
   const inbound = tag(user, 'untrusted') || tag(user, 'input');
   let out: Record<string, unknown>;
-  if (task === 'classify') out = classify(inbound);
+  if (keys.includes('targets')) out = plan(tag(system + '\n' + user, 'catalogue'), inbound);
+  else if (task === 'classify') out = classify(inbound);
   else if (task === 'extract') out = keys.some((k) => !['name', 'email', 'phone', 'amount', 'score', 'summary', 'confidence'].includes(k)) ? extractFields(inbound, keys) : extract(inbound);
   else if (task === 'translate') out = { english: `[Demo: add an AI or Sarvam key to translate] ${inbound}` };
   else if (task === 'draft') out = draft(user);

@@ -11,7 +11,7 @@ export interface Template {
   graph: Graph;
 }
 
-type Pattern = 'respond' | 'capture' | 'remind' | 'monitor' | 'document' | 'report' | 'schedule' | 'transcribe' | 'publish' | 'campaign' | 'voice';
+type Pattern = 'respond' | 'capture' | 'remind' | 'monitor' | 'document' | 'report' | 'schedule' | 'transcribe' | 'publish' | 'campaign' | 'voice' | 'orchestrate';
 
 const SEND: Record<string, { action: string; to: string }> = {
   email: { action: 'email.reply', to: '{{input.from}}' },
@@ -93,8 +93,16 @@ function build(p: Pattern, o: { channel?: string; instruction?: string; action?:
       { id: 'gate', kind: 'approval', draftFrom: 'vars.crm.text', next: 'save' },
       { id: 'save', kind: 'action', action: 'crm.upsert_record', idempotency: '{{input.id}}:record', next: 'tell', inputs: {
         object: '{{vars.crm.object}}', stage: '{{vars.crm.stage}}', fields: '{{vars.crm.fields}}', payload: '{{vars.crm.payload}}', dedupeBy: '{{vars.crm.dedupeBy}}',
-        webhookUrl: '{{vars.crm.webhookUrl}}', to: '{{vars.crm.fields.phone}}', language: '{{vars.speech.language}}', native: '{{vars.speech.native}}', english: '{{vars.speech.english}}' } },
+        webhookUrl: '{{vars.crm.webhookUrl}}', provider: '{{vars.crm.provider}}', to: '{{vars.crm.fields.phone}}', email: '{{vars.crm.fields.email}}', language: '{{vars.speech.language}}', native: '{{vars.speech.native}}', english: '{{vars.speech.english}}' } },
       { id: 'tell', kind: 'action', action: 'notify.owner', inputs: { text: 'New {{vars.crm.object}} from a {{vars.speech.languageName}} voice note: {{vars.crm.fields.name}} · {{vars.crm.stage}}' } },
+    ] };
+    // Orchestrator: one model plans which of the installed automations should handle this; each runs as a worker.
+    case 'orchestrate': return { start: 'in', nodes: [
+      { id: 'in', kind: 'trigger', source: 'webhook.event', next: 'plan' },
+      ai('plan', 'classify', ['targets', 'why', 'confidence'], 'pick', 'Decide which of the automations in the catalogue should handle this. Answer with "targets": a list of up to 3 ids from the catalogue, most important first, and "why": one sentence.', { catalogue: true, maxTurns: 2 }),
+      { id: 'pick', kind: 'function', fn: 'pick_targets', writes: 'targets', next: 'work' },
+      { id: 'work', kind: 'subflow', targetsFrom: 'vars.targets', writes: 'handoff', next: 'tell' },
+      { id: 'tell', kind: 'action', action: 'notify.owner', inputs: { text: 'Orchestrator: {{vars.plan.why}} Handed off to {{vars.targets}}.' } },
     ] };
     case 'publish': return { start: 'in', nodes: [
       { id: 'in', kind: 'trigger', source: 'content.new', next: 'draft' },
@@ -167,7 +175,7 @@ const ROWS: Row[] = [
   [37, 'task-automation', 'Task Automation', 'Platform', 'capture', 4, ['webhook'], 'Build your own automation from any trigger and action', { action: 'http.post', channel: 'webhook', sample: { text: 'Custom event: new signup meera@customer.in, plan Growth.' } }],
   [47, 'backup', 'Backup Automation', 'Platform', 'report', 4, ['gdrive'], 'Back up your CRM and sheets every night', { sample: { text: 'Nightly backup: 3 sources, 12,400 records, all succeeded.' } }],
   [48, 'system-health', 'System Health Monitor', 'Platform', 'monitor', 4, ['webhook'], 'Alert you when a connection or site breaks', { sample: { previous: 'Website up, 200 OK', current: 'Website down, 503' } }],
-  [49, 'orchestrator', 'Workflow Orchestrator', 'Platform', 'report', 4, ['webhook'], 'Chain automations together into one process', { sample: { text: 'Chain: Lead Qualification → Follow-Up → Proposal Generator ran 14 times this week.' } }],
+  [49, 'orchestrator', 'Workflow Orchestrator', 'Platform', 'orchestrate', 4, ['webhook'], 'Reads anything that comes in and hands it to the right automations', { sample: { id: 'or-1', from: 'meera@customer.in', text: 'Hi, I am Meera. Can you send me a quote for 3 laptops and book a demo next week? Also my last invoice looks wrong.' } }],
   [52, 'voice-to-crm', 'Voice Note to CRM', 'Sales & CRM', 'voice', 1, ['sarvam', 'whatsapp', 'zoho_crm', 'webhook'], 'Voice notes in Tamil, Hindi or any Indian language become English records in your CRM', { preset: 'real_estate_lead', sample: { id: 'vn-sample', from: '+919840012345', channel: 'whatsapp', demoSample: 'ta' } }],
   [51, 'email-campaigns', 'Email Campaigns', 'Marketing', 'campaign', 2, ['gmail'], 'Newsletters and offers to opted-in customers, with unsubscribe built in', { sample: { id: 'c-1', subscribers: ['meera@customer.in', 'ravi@traders.in'], text: 'November offer: free check-up with every cleaning booked this month.' } }],
 ];

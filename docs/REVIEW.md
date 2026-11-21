@@ -6,13 +6,42 @@ The review was run with the ECC reviewer checklists (security-review, typescript
 
 | Suite | Result |
 |---|---|
-| Core unit tests: policy, harness, grounding, engine approve/resume, spam stop, autonomy, knowledge, brand learning, brand scan, SSRF guard, **all 51 templates end to end** | 19 / 19 pass |
-| API tests: auth, validation, onboarding, run → approve-with-edit → single send, reject, **cross-tenant isolation**, BYOK encryption at rest, connections, autonomy guard, plan limits, webhook secret, MCP scoping and plan gating, A2A card, brand learning and revert, security headers, body limits | 15 / 15 pass |
+| All unit + API tests (core, voice, CRM, orchestration, team, scale, tenancy, security) | **68 / 68 pass**, stable over repeated full runs |
 | Strict TypeScript (core + API + web) | 0 errors |
-| Browser journey in Chrome (desktop 1366×900 + mobile 390×844) | 16 / 16 steps pass |
-| axe-core (WCAG 2.1 AA + best practice), 22 screens | **0 serious / critical** |
+| Browser journey in Chrome (desktop 1366×900 + mobile 390×844) | **23 / 23 steps pass** |
+| axe-core (WCAG 2.1 AA + best practice), 27 screens | **0 serious / critical** |
+| `docker compose config` for the Oracle deploy | valid (the image build itself wasn't run here: no Docker daemon in this sandbox) |
 | Mobile horizontal overflow | none |
 | JavaScript exceptions | none (the 7 console entries are the intentional 4xx responses from negative tests) |
+
+## Round 3: the AI agent patterns, real CRMs, free hosting, onboarding
+
+**The 8 agent patterns (from the infographic), as they stand now:**
+
+| Pattern | Status |
+|---|---|
+| 1. Prompt chaining | ✅ Every automation is a chain of steps, with quality checks between them. |
+| 2. Routing | ✅ Each message is sorted by intent (pricing, refund, spam…) and sent down the right path; each task is routed to the cheapest model that can do it. |
+| 3. Parallelization | ✅ **Now truly concurrent.** The test proves 3 branches were running at the same moment. |
+| 4. Orchestrator | ✅ **New.** It plans from your installed automations, hands off to each one, and loops are impossible. |
+| 5. Evaluator-optimizer | ✅ Draft → checks → repair → retry, then escalate to a stronger model. (The judge is code rules, not a second AI.) |
+| 6. ReAct loop | ❌ Not added, on purpose. The AI doesn't call tools freely; every action is a fixed, policy-checked step. |
+| 7. Reflection | ⚠️ Partly: rule checks and repair, but the AI doesn't critique its own answer. |
+| 8. Human in the loop | ✅ Approvals, payments and deletes always wait for a person, and autonomy is earned. |
+
+**Bugs and gaps found by testing this round, all fixed:**
+1. The web process was also processing runs. With `KARYA_ROLE=web` it now only queues. The 2-worker test caught this.
+2. `/healthz` was answered by the web app's page instead of the health check.
+3. A stage could be sent to Zoho's Lead Status with a value Zoho doesn't have, like "Hot". The editor now blocks saving until every stage is one of the CRM's own values.
+4. After saving, the field editor forgot the CRM fields it had read.
+5. The sign-in rate limit trusted `X-Forwarded-For` from anyone. Proxy headers are now trusted only when configured.
+6. The multi-worker test could pass or fail depending on timing. It now waits for both workers to start, and demo AI calls can have a realistic delay (`KARYA_MOCK_LATENCY_MS`).
+
+**Still not done:**
+- Email verification and password reset. They need an email sender: Oracle's free tier includes Email Delivery, or use Resend or Amazon SES.
+- Real Gmail, WhatsApp and Sheets sending.
+- Payments (Razorpay).
+- Live calls to Zoho, HubSpot, Sarvam and R2. They're built to each provider's documented API and tested against faithful fakes. Run one real record per CRM after adding your app keys.
 
 ## Voice Note to CRM: added and tested
 
@@ -109,8 +138,8 @@ The review was run with the ECC reviewer checklists (security-review, typescript
 ## Go-live checklist
 
 1. Set `KARYA_MASTER_KEY` (32+ random bytes) and `NODE_ENV=production`, and put the server behind TLS.
-2. Register OAuth apps (Google, Meta/WhatsApp Cloud API, Zoho, Microsoft), ideally through self-hosted Nango, and implement each adapter in `executeAction`.
+2. Register the Zoho and HubSpot OAuth apps and put their client IDs and secrets in `.env` (steps in `deploy/DEPLOY.md`). For Google, Meta/WhatsApp and Microsoft, add adapters the same way.
 3. Razorpay subscriptions: checkout first, then the webhook calls the plan change; remove the demo top-up.
 4. Add email verification, password reset and TOTP 2FA for owners.
-5. Back up SQLite with Litestream, or move to Postgres (see `ARCHITECTURE.md`).
+5. Deploy with `deploy/docker-compose.yml`: Litestream backups to R2 are already included.
 6. Before turning on real auto-send, run the eval set per template with real models and keep edit rate and grounding failures on a dashboard.

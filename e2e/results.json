@@ -13,13 +13,16 @@
     "Brand Brain edits save as a new version with history",
     "Knowledge add + search works",
     "Activity, Insights, Billing, Settings (BYOK validation), Admin all render",
+    "Read Zoho fields: names suggested, required Company set as a fixed value, stage must use Zoho Lead Status values",
     "Voice Note to CRM: switch on, tailor the CRM field map (add a choice field), save",
     "Real audio file uploads; run story shows it was heard and translated",
     "Tamil voice note \u2192 approval with audio, Tamil + English, CRM fields; owner corrects budget and saves",
     "CRM record saved with the corrected budget and the new custom field",
     "Hindi toggle translates navigation",
     "Mobile: bottom tab bar, cards stack, horizontal overflow = False",
-    "Sign out; protected pages redirect to sign in"
+    "Sign out; protected pages redirect to sign in",
+    "New owner picks 'voice notes \u2192 CRM' + Real estate in onboarding; first Tamil note becomes a lead to approve",
+    "Owner upgrades, creates an invite link; teammate joins on mobile and sees the same approvals"
   ],
   "axe": {
     "landing": [],
@@ -34,7 +37,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_vNTcVjS8AoYn"
+          "#h-ap_tjLI6snWDY8m"
         ]
       }
     ],
@@ -99,7 +102,7 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_yZol7wgXi1v6"
+          "#h-ap_ffhtGa0PvLAk"
         ]
       }
     ],
@@ -112,10 +115,13 @@
         "help": "Heading levels should only increase by one",
         "nodes": 1,
         "target": [
-          "#h-ap_tRaYlEPqtsTK"
+          "#h-ap_ffhtGa0PvLAk"
         ]
       }
-    ]
+    ],
+    "onboarding-voice": [],
+    "settings-team": [],
+    "join-team": []
   },
   "console_errors": [
     "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
