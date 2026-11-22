@@ -6,3 +6,7 @@ apps/web/dist/
 apps/site/dist/
 data/
 e2e/out/
+.env.local
+test.db
+test.db-*
+test-files/

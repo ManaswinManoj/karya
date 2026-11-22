@@ -10,7 +10,7 @@ export type CrmObject = 'lead' | 'contact' | 'deal' | 'ticket' | 'order' | 'appo
 export interface FieldMap {
   preset: string;
   object: CrmObject;
-  destination: { type: 'crm'; provider: 'zoho_crm' | 'hubspot' | 'gsheets' } | { type: 'webhook'; url: string };
+  destination: { type: 'crm'; provider: 'zoho_crm' | 'zoho_bigin' | 'hubspot' | 'gsheets' } | { type: 'webhook'; url: string };
   fields: FieldDef[];
   stages: StageRule[];
   defaultStage: string;
@@ -98,7 +98,7 @@ export function validateFieldMap(m: any): FieldMap {
     const url = String(m.destination.url ?? '');
     if (!/^https:\/\/[^\s]+$/.test(url)) throw new Error('the webhook address must start with https://');
     destination = { type: 'webhook', url };
-  } else destination = { type: 'crm', provider: ['zoho_crm', 'hubspot', 'gsheets'].includes(m.destination?.provider) ? m.destination.provider : 'zoho_crm' };
+  } else destination = { type: 'crm', provider: ['zoho_crm', 'zoho_bigin', 'hubspot', 'gsheets'].includes(m.destination?.provider) ? m.destination.provider : 'zoho_crm' };
   const stages: StageRule[] = (Array.isArray(m.stages) ? m.stages : []).slice(0, 20).filter((s: any) => seen.has(String(s.field)) && s.stage)
     .map((s: any) => ({ field: String(s.field), op: ['gte', 'lte', 'eq', 'contains', 'filled'].includes(s.op) ? s.op : 'filled', value: s.value, stage: String(s.stage).slice(0, 40) }));
   const constants: Record<string, string> = {};

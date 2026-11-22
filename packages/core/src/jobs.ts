@@ -40,7 +40,7 @@ const NOUN: Record<string, string> = {
 export const sampleNoun = (automationId: string): string => NOUN[automationId] ?? jobOf(automationId)?.noun ?? 'result';
 
 /** Integrations that work end to end today. Everything else is shown as "Preview", honestly. */
-export const LIVE_PROVIDERS = new Set(['zoho_crm', 'hubspot', 'slack', 'webhook', 'sarvam', 'firecrawl']);
+export const LIVE_PROVIDERS = new Set(['zoho_crm', 'zoho_bigin', 'hubspot', 'slack', 'webhook', 'sarvam', 'firecrawl']);
 
 /** Words owners type that don't match an automation's name (Indian business terms included). */
 export const SYNONYMS: Record<string, string[]> = {

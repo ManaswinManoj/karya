@@ -43,6 +43,7 @@ export const PROVIDERS: Provider[] = [
   { id: 'gcal', name: 'Google Calendar', category: 'Calendar', auth: 'oauth', tier: 'native', scopes: ['See free/busy times', 'Create events'] },
   { id: 'calcom', name: 'Cal.com', category: 'Calendar', auth: 'api_key', tier: 'catalogue', keyHelp: 'Cal.com → Settings → Developer → API keys' },
   { id: 'zoho_crm', name: 'Zoho CRM', category: 'CRM', auth: 'oauth', tier: 'native', scopes: ['Read and update leads, contacts and deals'] },
+  { id: 'zoho_bigin', name: 'Zoho Bigin', category: 'CRM', auth: 'oauth', tier: 'native', scopes: ['Read and update contacts and pipelines'] },
   { id: 'hubspot', name: 'HubSpot', category: 'CRM', auth: 'oauth', tier: 'native', scopes: ['Read and update contacts and deals'] },
   { id: 'zoho_books', name: 'Zoho Books', category: 'Accounting', auth: 'oauth', tier: 'native', scopes: ['Read invoices', 'Create invoices'] },
   { id: 'tally', name: 'Tally', category: 'Accounting', auth: 'api_key', tier: 'universal', keyHelp: 'Install the Karya Tally agent on the PC running Tally, then paste its pairing code' },

@@ -139,11 +139,12 @@ export function FieldMapEditor({ automationId, initial, presets, onSaved }: { au
   const [crm, setCrmState] = useState<{ source: string; fields: any[]; provider: string } | null>(() => crmCache.get(automationId) ?? null); const [reading, setReading] = useState(false);
   const setCrm = (v: any) => { crmCache.set(automationId, v); setCrmState(v); };
   const dirty = JSON.stringify(m) !== JSON.stringify(initial);
-  const crmName = m.destination.type === 'crm' ? ({ zoho_crm: 'Zoho CRM', hubspot: 'HubSpot', gsheets: 'Google Sheets' } as Record<string, string>)[m.destination.provider] : '';
+  const crmName = m.destination.type === 'crm' ? ({ zoho_crm: 'Zoho CRM', zoho_bigin: 'Zoho Bigin', hubspot: 'HubSpot', gsheets: 'Google Sheets' } as Record<string, string>)[m.destination.provider] : '';
   const readFields = async () => {
     setReading(true); setErr('');
     try {
-      const r = await api(`/api/automations/${automationId}/crm-fields`);
+      // Read the layout of the CRM picked on screen, even before the change is saved.
+      const r = await api(`/api/automations/${automationId}/crm-fields?${new URLSearchParams({ provider: m.destination.provider ?? '', object: m.object ?? '' })}`);
       setCrm(r);
       // Fill in suggested CRM names only where the business hasn't chosen one.
       setM((cur: any) => ({ ...cur, fields: cur.fields.map((f: any) => (f.crmField || !r.suggested[f.key] ? f : { ...f, crmField: r.suggested[f.key] })) }));
@@ -176,7 +177,7 @@ export function FieldMapEditor({ automationId, initial, presets, onSaved }: { au
     <fieldset style={{ border: 0, padding: 0, margin: '0 0 16px' }}>
       <legend style={{ fontWeight: 600, fontSize: '.93rem', marginBottom: 6 }}>Send it to</legend>
       <div className="row">
-        {[['zoho_crm', 'Zoho CRM'], ['hubspot', 'HubSpot'], ['gsheets', 'Google Sheets'], ['webhook', 'Any app (webhook)']].map(([v, l]) => {
+        {[['zoho_crm', 'Zoho CRM'], ['zoho_bigin', 'Zoho Bigin'], ['hubspot', 'HubSpot'], ['gsheets', 'Google Sheets'], ['webhook', 'Any app (webhook)']].map(([v, l]) => {
           const on = v === 'webhook' ? m.destination.type === 'webhook' : m.destination.type === 'crm' && m.destination.provider === v;
           return <label key={v} className="check" style={{ marginRight: 12 }}><input type="radio" name="dest" checked={on} onChange={() => setM({ ...m, destination: v === 'webhook' ? { type: 'webhook', url: m.destination.url ?? '' } : { type: 'crm', provider: v } })} />{l}</label>;
         })}

@@ -10,7 +10,7 @@ import {
 } from './runner.ts';
 import { handleMcp } from './mcp.ts';
 import {
-  PRESETS, validateFieldMap, LANGUAGES, oauthApp, authorizeUrl, exchangeCode, listFields, suggestMapping, DEMO_ZOHO_LEAD_FIELDS, type CrmProvider,
+  PRESETS, validateFieldMap, LANGUAGES, oauthApp, authorizeUrl, exchangeCode, listFields, suggestMapping, DEMO_ZOHO_LEAD_FIELDS, DEMO_BIGIN_CONTACT_FIELDS, type CrmProvider,
   TEMPLATES, templateById, JOBS, BEHIND_THE_SCENES, LIVE_PROVIDERS, jobOf, sampleNoun, searchTemplates, CATEGORIES, PROVIDERS, PLANS, planById, brandFromText, chunk, search, fetchPage, runAiStep, DEFAULT_ROUTING, MODELS,
 } from '../../../packages/core/src/index.ts';
 
@@ -396,18 +396,18 @@ route('GET', '/api/connections', 'user', (c) => {
   const rows = new Map((c.db.prepare('SELECT provider, status, demo, label, created_at, last_used_at FROM connections WHERE workspace_id = ?').all(c.ws!) as any[]).map((r) => [r.provider, r]));
   const used = new Map<string, string[]>();
   for (const a of c.db.prepare('SELECT template_id, name FROM automations WHERE workspace_id = ?').all(c.ws!) as any[]) for (const p of templateById(a.template_id)?.providers ?? []) used.set(p, [...(used.get(p) ?? []), a.name]);
-  return PROVIDERS.map((p) => ({ ...p, connection: rows.get(p.id) ?? null, usedBy: used.get(p.id) ?? [], oauthReady: (p.id === 'zoho_crm' || p.id === 'hubspot') && !!oauthApp(p.id), live: LIVE_PROVIDERS.has(p.id) }));
+  return PROVIDERS.map((p) => ({ ...p, connection: rows.get(p.id) ?? null, usedBy: used.get(p.id) ?? [], oauthReady: CRM_PROVIDERS.has(p.id) && !!oauthApp(p.id as CrmProvider), live: LIVE_PROVIDERS.has(p.id) }));
 });
 
 // ---------- real OAuth for Zoho CRM and HubSpot ----------
-const CRM_PROVIDERS = new Set(['zoho_crm', 'hubspot']);
+const CRM_PROVIDERS = new Set(['zoho_crm', 'zoho_bigin', 'hubspot']);
 const redirect = (c: Ctx, to: string) => { c.res.writeHead(302, { ...SECURITY_HEADERS, location: to, 'cache-control': 'no-store' }); c.res.end(); return RAW; };
 
 route('GET', '/api/oauth/:provider/start', 'user', (c) => {
   const p = c.params.provider as CrmProvider;
   if (!CRM_PROVIDERS.has(p)) throw new HttpError(404, 'unknown app');
   const app = oauthApp(p);
-  if (!app) throw new HttpError(400, `${p === 'zoho_crm' ? 'Zoho' : 'HubSpot'} sign-in isn't set up on this Karya server yet (the admin adds the app's client ID and secret)`);
+  if (!app) throw new HttpError(400, `${p === 'hubspot' ? 'HubSpot' : 'Zoho'} sign-in isn't set up on this Karya server yet (the admin adds the app's client ID and secret)`);
   const state = token();
   c.db.prepare('DELETE FROM oauth_states WHERE created_at < ?').run(Date.now() - 600_000);
   c.db.prepare('INSERT INTO oauth_states (state, workspace_id, user_id, provider, created_at) VALUES (?, ?, ?, ?, ?)').run(state, c.ws!, c.user.id, p, Date.now());
@@ -439,12 +439,15 @@ route('GET', '/api/automations/:id/crm-fields', 'user', async (c) => {
   const a = c.db.prepare('SELECT * FROM automations WHERE id = ? AND workspace_id = ?').get(c.params.id, c.ws!) as any;
   if (!a) throw new HttpError(404, 'automation not found');
   const fm = fieldMapFor(a);
-  if (fm.destination.type !== 'crm' || !CRM_PROVIDERS.has(fm.destination.provider)) throw new HttpError(400, 'pick Zoho CRM or HubSpot as the destination first');
-  const provider = fm.destination.provider as CrmProvider;
+  // The screen may show a CRM or record type that isn't saved yet; read that one.
+  const asked = String(c.query.get('provider') ?? ''), askedObj = String(c.query.get('object') ?? '');
+  const provider = (CRM_PROVIDERS.has(asked) ? asked : fm.destination.type === 'crm' ? fm.destination.provider : '') as CrmProvider;
+  if (!CRM_PROVIDERS.has(provider)) throw new HttpError(400, 'pick Zoho CRM, Zoho Bigin or HubSpot as the destination first');
+  if (['lead', 'contact', 'deal', 'ticket', 'order', 'appointment'].includes(askedObj)) fm.object = askedObj as typeof fm.object;
   const client = crmClientFor(c.db, c.ws!, provider);
   let fields, source: 'live' | 'demo';
   if (client) { try { fields = await listFields(client, fm.object); source = 'live'; } catch (e: any) { throw new HttpError(502, e.message); } }
-  else { fields = DEMO_ZOHO_LEAD_FIELDS; source = 'demo'; }
+  else { fields = provider === 'zoho_bigin' ? DEMO_BIGIN_CONTACT_FIELDS : DEMO_ZOHO_LEAD_FIELDS; source = 'demo'; }
   return { provider, source, fields, suggested: suggestMapping(fm.fields, fields) };
 });
 

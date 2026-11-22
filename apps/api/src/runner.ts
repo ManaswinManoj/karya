@@ -125,7 +125,7 @@ export function fieldMapFor(a: any): FieldMap {
   return s.fieldMap ?? defaultFieldMap((templateById(a.template_id)?.graph.nodes.find((n) => n.fieldMap)?.fieldMap) ?? 'sales_lead');
 }
 
-const destinationLabel = (m: FieldMap) => m.destination.type === 'webhook' ? `your webhook (${new URL(m.destination.url).host})` : ({ zoho_crm: 'Zoho CRM', hubspot: 'HubSpot', gsheets: 'Google Sheets' } as Record<string, string>)[m.destination.provider];
+const destinationLabel = (m: FieldMap) => m.destination.type === 'webhook' ? `your webhook (${new URL(m.destination.url).host})` : ({ zoho_crm: 'Zoho CRM', zoho_bigin: 'Zoho Bigin', hubspot: 'HubSpot', gsheets: 'Google Sheets' } as Record<string, string>)[m.destination.provider];
 
 function riskOf(state: RunState): { risk: 'low' | 'check' | 'high'; why: string } {
   const crm = state.vars.crm as any;
@@ -176,7 +176,7 @@ export async function processRun(db: DB, runId: string): Promise<void> {
       const prior = db.prepare('SELECT result FROM idempotency WHERE workspace_id = ? AND key = ?').get(ws, `${runId}:${idem}`) as any;
       if (prior) return JSON.parse(prior.result);               // exactly-once: a retry never sends twice
       // A record for a really connected Zoho / HubSpot goes to the CRM's API.
-      if (name === 'crm.upsert_record' && (args.provider === 'zoho_crm' || args.provider === 'hubspot')) {
+      if (name === 'crm.upsert_record' && (args.provider === 'zoho_crm' || args.provider === 'zoho_bigin' || args.provider === 'hubspot')) {
         const client = crmClientFor(db, ws, args.provider);
         if (client) {
           const parse = (v: unknown) => { try { return JSON.parse(String(v)); } catch { return {}; } };

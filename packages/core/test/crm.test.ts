@@ -123,3 +123,40 @@ test('field map: stage field and fixed values go into the CRM payload', () => {
   const p = crmPayload(m, { name: 'Karthik', phone: '+919840012345' }, 'Contacted');
   assert.deepEqual(p, { Lead_Source: 'Voice Note', Company: 'Individual', Lead_Status: 'Contacted', Last_Name: 'Karthik', Mobile: '+919840012345' });
 });
+
+test('Bigin: same Zoho sign-in with Bigin scopes; calls go to /bigin/v2; leads land in Contacts', async () => {
+  const a = oauthApp('zoho_bigin', { ZOHO_CLIENT_ID: 'x', ZOHO_CLIENT_SECRET: 'y', KARYA_APP_URL: 'http://localhost:8787' })!;
+  assert.equal(a.redirectUri, 'http://localhost:8787/api/oauth/zoho_bigin/callback');
+  const u = new URL(authorizeUrl('zoho_bigin', a, 's', { ZOHO_ACCOUNTS_URL: 'https://accounts.zoho.in' }));
+  assert.equal(u.origin, 'https://accounts.zoho.in');
+  assert.match(u.searchParams.get('scope')!, /ZohoBigin\.modules\.ALL/);
+  assert.match(u.searchParams.get('scope')!, /ZohoSearch\.securesearch\.READ/);
+  fake([[/POST https:\/\/accounts\.zoho\.in\/oauth\/v2\/token/, () => [200, { access_token: 'at', refresh_token: 'rt', expires_in: 3600, api_domain: 'https://www.zohoapis.in' }]]]);
+  const t = await exchangeCode('zoho_bigin', a, 'code', 'https://accounts.zoho.in');
+  assert.equal(t.account, 'Bigin (in)');
+  const calls = fake([
+    [/GET https:\/\/www\.zohoapis\.in\/bigin\/v2\/Contacts\/search\?phone=/, () => [204]],
+    [/POST https:\/\/www\.zohoapis\.in\/bigin\/v2\/Contacts$/, () => [201, { data: [{ status: 'success', details: { id: '901' } }] }]],
+  ]);
+  const c = new CrmClient(t, a, () => {});
+  const r = await saveRecord(c, { object: 'lead', properties: { First_Name: 'Karthik' }, dedupeBy: 'phone', phone: '+919840012345', description: 'Tamil voice note' });
+  assert.deepEqual(r, { id: '901', action: 'created', module: 'Contacts' });
+  const body = JSON.parse(calls[1].body).data[0];
+  assert.equal(body.Last_Name, 'Unknown', 'Bigin requires Last_Name');
+  assert.equal(calls[0].headers.authorization, 'Zoho-oauthtoken at');
+});
+
+test('Bigin: a deal goes to Pipelines with the account\'s own sub-pipeline and first stage', async () => {
+  const calls = fake([
+    [/GET .*\/bigin\/v2\/settings\/fields\?module=Pipelines/, () => [200, { fields: [
+      { api_name: 'Sub_Pipeline', pick_list_values: [{ actual_value: '-None-' }, { actual_value: 'Sales Pipeline Standard' }] },
+      { api_name: 'Stage', pick_list_values: [{ actual_value: 'Qualification' }, { actual_value: 'Closed Won' }] },
+    ] }]],
+    [/POST .*\/bigin\/v2\/Pipelines$/, () => [201, { data: [{ status: 'success', details: { id: '55' } }] }]],
+  ]);
+  const c = new CrmClient(zohoTokens({ provider: 'zoho_bigin' }), app, () => {});
+  const r = await saveRecord(c, { object: 'order', properties: { Last_Name: 'Ravi Cements' }, dedupeBy: 'none' });
+  assert.equal(r.module, 'Pipelines');
+  const d = JSON.parse(calls.find((x) => x.method === 'POST')!.body).data[0];
+  assert.deepEqual([d.Deal_Name, d.Sub_Pipeline, d.Stage, d.Last_Name], ['Ravi Cements', 'Sales Pipeline Standard', 'Qualification', undefined]);
+});

@@ -119,7 +119,7 @@ export function Connections() {
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     const ok = q.get('connected'), bad = q.get('error');
-    if (ok) toast({ text: `${ok === 'zoho_crm' ? 'Zoho CRM' : ok === 'hubspot' ? 'HubSpot' : ok} is connected. Karya can now save records there.` });
+    if (ok) toast({ text: `${ok === 'zoho_crm' ? 'Zoho CRM' : ok === 'zoho_bigin' ? 'Zoho Bigin' : ok === 'hubspot' ? 'HubSpot' : ok} is connected. Karya can now save records there.` });
     if (bad) toast({ text: bad, kind: 'bad' });
     if (ok || bad) history.replaceState(null, '', '/app/connections');
   }, []);

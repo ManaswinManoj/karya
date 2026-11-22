@@ -31,7 +31,7 @@ export const CATEGORY_INTRO: Record<Category, string> = {
 };
 
 /** Apps that send and save for real today; the rest connect in preview with sample data. */
-export const LIVE_APPS = new Set(['zoho_crm', 'hubspot', 'slack', 'webhook', 'sarvam', 'firecrawl']);
+export const LIVE_APPS = new Set(['zoho_crm', 'zoho_bigin', 'hubspot', 'slack', 'webhook', 'sarvam', 'firecrawl']);
 
 export const TRIGGER_LABEL: Record<string, string> = {
   'form.new_lead': 'A lead fills in your website or ad form', 'whatsapp.booking_request': 'A customer asks to book on WhatsApp',
