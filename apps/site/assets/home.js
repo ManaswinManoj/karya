@@ -171,9 +171,9 @@
     var job = tabs[i].getAttribute('data-job');
     document.documentElement.setAttribute('data-job', job);
     setIntent(job);
-    if (opts && opts.url) { try { history.replaceState(null, '', location.pathname + '?job=' + job); } catch (e) {} }
+    if (opts && opts.url) { try { history.replaceState(null, '', location.pathname + '?job=' + job + '#jobs'); } catch (e) {} }
     if (opts && opts.focus) tabs[i].focus();
-    if (matchMedia('(max-width: 899px)').matches) tabs[i].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+
   }
   var start = Math.max(0, tabs.findIndex(function (t) { return t.getAttribute('data-job') === document.documentElement.getAttribute('data-job'); }));
   select(start, {});
@@ -187,4 +187,89 @@
       if (to >= 0) { e.preventDefault(); select(to, { url: true, focus: true }); }
     });
   });
+})();
+
+/* Hero "approval desk": one real sample per job. Approve shows what would happen (nothing is sent), Edit makes the
+   draft editable, Skip moves on. Autoplay: once through, only while visible, paused by any touch; never with
+   reduced motion. */
+(function () {
+  'use strict';
+  var desk = document.querySelector('.desk');
+  if (!desk) return;
+  var chips = Array.prototype.slice.call(desk.querySelectorAll('[role="tab"]'));
+  var panels = chips.map(function (c) { return document.getElementById(c.getAttribute('aria-controls')); });
+  var status = desk.querySelector('[data-desk-status]');
+  var bar = desk.querySelector('.desk-bar span');
+  var pauseBtn = desk.querySelector('[data-pause]');
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var cur = 0, timer = null, started = 0, playing = false, stopped = false, seen = 0, DWELL = 7000, raf = 0;
+
+  function setIntent(job) {
+    document.querySelectorAll('.hero [data-intent-cta]').forEach(function (a) {
+      try { var u = new URL(a.href, location.href); u.searchParams.set('job', job); u.searchParams.delete('automation'); a.href = u.pathname + u.search; } catch (e) {}
+    });
+  }
+  function show(i, opts) {
+    cur = (i + chips.length) % chips.length;
+    chips.forEach(function (c, k) { var on = k === cur; c.setAttribute('aria-selected', String(on)); c.tabIndex = on ? 0 : -1; panels[k].hidden = !on; });
+    var p = panels[cur];
+    p.querySelector('.desk-done').hidden = true;
+    p.querySelector('.desk-actions').hidden = false;
+    desk.classList.remove('approved');
+    var pre = p.querySelector('pre.draft'); if (pre) pre.removeAttribute('contenteditable');
+    var row = chips[cur].parentElement; row.scrollTo({ left: Math.max(0, chips[cur].offsetLeft - row.offsetLeft - 16), behavior: reduce ? 'auto' : 'smooth' });
+    setIntent(chips[cur].getAttribute('data-job'));
+    if (opts && opts.focus) chips[cur].focus();
+    if (opts && opts.announce) status.textContent = 'Showing: ' + chips[cur].textContent.trim();
+  }
+  function stop() {
+    stopped = true; playing = false; clearTimeout(timer); cancelAnimationFrame(raf);
+    if (bar) bar.style.width = '0';
+    if (pauseBtn) { pauseBtn.hidden = true; }
+  }
+  function tick() {
+    if (!playing) return;
+    var p = Math.min(1, (Date.now() - started) / DWELL);
+    if (bar) bar.style.width = (p * 100) + '%';
+    if (p < 1) { raf = requestAnimationFrame(tick); return; }
+    seen++;
+    if (seen >= chips.length) { stop(); return; }
+    show(cur + 1, {}); started = Date.now(); raf = requestAnimationFrame(tick);
+  }
+  function play() { if (stopped || reduce) return; playing = true; started = Date.now(); if (pauseBtn) { pauseBtn.hidden = false; } tick(); }
+
+  chips.forEach(function (c, i) {
+    c.addEventListener('click', function () { stop(); show(i, { announce: true }); });
+    c.addEventListener('keydown', function (e) {
+      var to = e.key === 'ArrowRight' ? cur + 1 : e.key === 'ArrowLeft' ? cur - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? chips.length - 1 : null;
+      if (to !== null) { e.preventDefault(); stop(); show(to, { focus: true, announce: true }); }
+    });
+  });
+  panels.forEach(function (p, i) {
+    p.querySelector('[data-approve]').addEventListener('click', function () {
+      stop();
+      var pre = p.querySelector('pre.draft'); if (pre) pre.removeAttribute('contenteditable');
+      desk.classList.add('approved');
+      p.querySelector('.desk-actions').hidden = true;
+      var done = p.querySelector('.desk-done'); done.hidden = false;
+      status.textContent = 'Sample approved. Nothing was sent. Showing the next job in a moment.';
+      setTimeout(function () { if (cur === i) show(i + 1, { announce: true }); }, reduce ? 1600 : 1400);
+    });
+    p.querySelector('[data-edit]').addEventListener('click', function () {
+      stop();
+      var pre = p.querySelector('pre.draft');
+      if (pre) { pre.setAttribute('contenteditable', 'true'); pre.setAttribute('role', 'textbox'); pre.setAttribute('aria-multiline', 'true'); pre.setAttribute('aria-label', 'Edit the draft'); pre.focus(); }
+      status.textContent = 'You can edit the draft. Tap Approve when it looks right.';
+    });
+    p.querySelector('[data-skip]').addEventListener('click', function () { stop(); show(i + 1, { announce: true }); });
+  });
+  ['pointerdown', 'focusin', 'keydown'].forEach(function (ev) { desk.addEventListener(ev, function (e) { if (e.target !== pauseBtn) stop(); }, { passive: true }); });
+  if (pauseBtn) pauseBtn.addEventListener('click', stop);
+  if (!reduce && 'IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (es) {
+      if (es[0].isIntersecting && !playing && !stopped) play();
+      else if (!es[0].isIntersecting && playing) { playing = false; cancelAnimationFrame(raf); }
+    }, { threshold: 0.5 });
+    io.observe(desk);
+  }
 })();

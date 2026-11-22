@@ -44,9 +44,9 @@ export const LIVE_PROVIDERS = new Set(['zoho_crm', 'hubspot', 'slack', 'webhook'
 
 /** Words owners type that don't match an automation's name (Indian business terms included). */
 export const SYNONYMS: Record<string, string[]> = {
-  'payment-reminders': ['ledger', 'khata', 'udhaar', 'udhar', 'outstanding', 'dues', 'collection', 'credit', 'overdue', 'bakaya'],
-  'invoice-automation': ['bill', 'billing', 'gst', 'tax invoice', 'ledger', 'khata'],
-  'expense-categorizer': ['receipts', 'expenses', 'kharcha', 'accounts', 'ledger'],
+  'payment-reminders': ['ledger', 'khata', 'udhaar', 'udhar', 'outstanding', 'dues', 'collection', 'credit', 'overdue', 'bakaya', 'tally'],
+  'invoice-automation': ['bill', 'billing', 'gst', 'tax invoice', 'ledger', 'khata', 'tally'],
+  'expense-categorizer': ['receipts', 'expenses', 'kharcha', 'accounts', 'ledger', 'tally'],
   'follow-up': ['lead', 'leads', 'enquiry', 'enquiries', 'inquiry', 'chase'],
   'voice-to-crm': ['voice note', 'whatsapp audio', 'tamil', 'hindi', 'telugu', 'audio'],
   'appointment-scheduler': ['booking', 'appointment', 'calendar', 'slot'],

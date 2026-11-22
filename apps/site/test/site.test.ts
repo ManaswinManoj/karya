@@ -33,7 +33,7 @@ test('the audit really catches problems (broken site fixture)', () => {
 
 test('every page is server-rendered with real content (AEO/GEO: crawlers without JavaScript see it)', () => {
   const home = readFileSync(join(DIST, 'index.html'), 'utf8');
-  for (const s of ['<h1 id="hero-h">Karya does the daily work of your business. You just approve.</h1>', 'role="tabpanel" id="job-get-paid"', 'Get paid on time', 'A gentle reminder that invoice INV-1042 for ₹18,500', 'கார்த்திக்', 'Hello, my name is Karthik.', '+91 98400 12345', '₹85,00,000', 'How it works', 'See all 52 automations', 'Start free, no card needed']) assert.ok(home.includes(s), `home is missing ${s}`);
+  for (const s of ['<h1 id="hero-h">Karya does the daily work of your business. You just <em>approve</em>.</h1>', 'id="dp-get-paid"', 'role="tabpanel" id="job-get-paid"', 'Get paid on time', 'A gentle reminder that invoice INV-1042 for ₹18,500', 'கார்த்திக்', 'Hello, my name is Karthik.', '+91 98400 12345', '₹85,00,000', 'How it works', 'See all 52 automations', 'Start free: 300 credits', 'No card needed']) assert.ok(home.includes(s), `home is missing ${s}`);
   const llms = readFileSync(join(DIST, 'llms.txt'), 'utf8');
   assert.match(llms, /^# Karya\n\n> /);
   assert.equal((llms.match(/^- \[/gm) ?? []).length >= 60, true);

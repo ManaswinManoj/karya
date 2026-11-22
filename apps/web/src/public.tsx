@@ -34,7 +34,7 @@ function AuthFrame({ title, sub, children, aside }: { title: string; sub: string
   return <div className="auth-page">
     <a href="#main" className="skip">Skip to content</a>
     <header className="auth-head">
-      <a href={`${site}/`} className="logo"><span className="logo-mark" aria-hidden>क</span>Karya</a>
+      <a href={`${site}/`} className="logo"><span className="logo-mark" aria-hidden><svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 12.5l4 4 8-9" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg></span>Karya</a>
       <a href={`${site}/`} className="back">← Back to website</a>
     </header>
     <main className="auth" id="main" tabIndex={-1}>

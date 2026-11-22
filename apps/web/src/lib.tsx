@@ -104,10 +104,25 @@ const P: Record<string, string> = {
   arrow: 'M5 12h14M13 6l6 6-6 6',
   x: 'M6 6l12 12M18 6L6 18',
   spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6',
+  // one icon per job, same as the website (docs/BRAND.md)
+  'get-paid': 'M7 5h10M7 9h10M13 19L7 13h3a4 4 0 0 0 0-8',
+  leads: 'M10 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM3 21a7 7 0 0 1 14 0M19 8v6M16 11h6',
+  replies: 'M21 12a8 8 0 0 1-11.8 7L4 20l1.1-4.4A8 8 0 1 1 21 12zM12 9l-3 3 3 3M9 12h6',
+  orders: 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8',
+  marketing: 'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6l-5.4 2.9 1.2-6-4.5-4.2 6.1-.7z',
+  paperwork: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6',
+  staff: 'M9 4.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6',
+  numbers: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  behind: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v3M12 19v3M2 12h3M19 12h3',
+  search: 'M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM20 20l-4-4',
+  plus: 'M12 5v14M5 12h14',
 };
 export const Icon = ({ n, size = 22 }: { n: string; size?: number }) => (
-  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>
 );
+
+/** The job's icon on a soft green tile: the one visual anchor of an automation card. */
+export const JobTile = ({ job, sm }: { job?: string; sm?: boolean }) => <span className={`jt${sm ? ' sm' : ''}`} aria-hidden="true"><Icon n={job && P[job] ? job : 'behind'} /></span>;
 
 export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return <div className="card empty"><div className="big">{title}</div>{children && <p>{children}</p>}{action}</div>;

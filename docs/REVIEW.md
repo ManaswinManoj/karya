@@ -168,3 +168,28 @@ The React landing page was replaced by a generated static site served by the sam
 4. Add email verification, password reset and TOTP 2FA for owners.
 5. Deploy with `deploy/docker-compose.yml`: Litestream backups to R2 are already included.
 6. Before turning on real auto-send, run the eval set per template with real models and keep edit rate and grounding failures on a dashboard.
+
+## v7: design system and product UI
+
+**Direction.** A research agent compared interactive SaaS sites and Indian SMB products. It chose "the approval desk": the product's own approve-first loop is the hero. The skill is in `.claude/skills/karya-web-design`. Brand rules are in `docs/BRAND.md`, and the product rules are in `.claude/skills/karya-product-ui` (built on github.com/dickwu/apple-design-skill; only referenced here, not copied).
+
+**Website**
+- New hero with an interactive approval desk: 8 jobs, each a real `runTemplateDemo` sample. Approve, Edit and Skip work. It plays through once while in view, and has a pause button and a reduced-motion fallback.
+- Pages reordered: how it works, jobs shelf with icons, one dark voice-note band, industries, integrations (Live/Preview), trust, pricing cards, FAQ, and a night footer.
+- New brand tokens, type scale and tick logo (favicon, logo.png and og.png regenerated).
+
+**App**
+- Shared tokens with the site.
+- Sidebar: the current page shows as a raised card, plus a workspace card.
+- Home: tiles that link somewhere (Needs you in marigold, Switched on, Credits, and This month once there are numbers), a Next step card, and drafts shown in marigold.
+- Store and Yours are now cards with a job icon tile, app chips, and one action per card. Search has an icon, job chips have icons, and a segmented control switches Yours/Store.
+- Approvals: the draft has the marigold "waiting for you" label used everywhere.
+- Onboarding: job choices have icon tiles.
+
+**Search.** "tally" now finds Payment Reminders, Invoice Automation and Expense Categorizer.
+
+**Verified**
+- 81 tests pass; audit 72 pages with 0 issues; typecheck and Vite build pass.
+- e2e: 32 of 32 steps pass, with 0 serious or critical axe issues.
+- axe on 72 pages at 2 widths: 0 serious or critical issues.
+- Screenshot walk on desktop and phone: no sideways scroll and no page errors.

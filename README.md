@@ -14,6 +14,10 @@ One platform that runs **52 AI automations** for a small business: replies, lead
 - **Voice Note to CRM** (new, #52): a customer sends a voice note in Tamil, Hindi, Telugu or any of 22 Indian languages. Karya transcribes it in the original language, translates it to English, fills the business's own CRM fields, and saves a lead, deal, ticket, order or appointment after one tap. See "Voice Note to CRM" below.
 - **Safe by design**: a Policy Engine sits in front of every action. Money and deletes always need a human. Discounts above the limit are denied. Runs started by outside content can only reply inside the conversation. Every number in a reply must be grounded in your facts.
 
+## Design (v7)
+
+Brand rules: `docs/BRAND.md`. Website design skill: `.claude/skills/karya-web-design`. App UI skill: `.claude/skills/karya-product-ui` (based on github.com/dickwu/apple-design-skill).
+
 ## Run it
 
 Requires **Node 22.18+** and **ffmpeg** (for real audio). There are no other runtime dependencies: the server uses native TypeScript, `node:sqlite` and `node:http`.

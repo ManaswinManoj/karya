@@ -49,7 +49,7 @@ function chrome(p: Page) {
   const nav = NAV.map(link).join('');
   return `<header class="site-head">
   <div class="site-head-in">
-  <a class="mark" href="/"><span class="glyph" aria-hidden="true">क</span>Karya</a>
+  <a class="mark" href="/"><span class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 12.5l4 4 8-9" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Karya</a>
   <nav class="site-nav" aria-label="Main"><ul>${nav}</ul></nav>
   <div class="head-cta" data-guest><a class="signin" href="__APP__/login">Sign in</a><a class="btn primary" data-intent-cta href="${p.signup ?? '__APP__/signup'}">Start free</a></div>
   <div class="head-cta" data-member hidden><a class="btn primary" href="__APP__/app">Open Karya</a></div>
@@ -69,7 +69,7 @@ function footer(p: Page) {
   return `${p.kind === 'doc' ? pre : ''}
 <footer class="foot">
   <div class="foot-cols">
-    <div class="foot-brand"><a class="mark" href="/"><span class="glyph" aria-hidden="true">क</span>Karya</a><p>AI automations for Indian businesses. Made in India.</p></div>
+    <div class="foot-brand"><a class="mark" href="/"><span class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 12.5l4 4 8-9" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Karya</a><p>AI automations for Indian businesses. Made in India.</p></div>
     <div><h2>Product</h2><ul><li><a href="/voice-notes-to-crm">Voice notes to CRM</a></li><li><a href="/automations">All automations</a></li><li><a href="/integrations">Integrations</a></li><li><a href="/pricing">Pricing</a></li></ul></div>
     <div><h2>Industries</h2><ul>${inds}</ul></div>
     <div><h2>Jobs</h2><ul>${cats}</ul></div>

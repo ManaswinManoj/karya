@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { RecordApproval } from './voice.tsx';
 import { useSite, readIntent, type Intent } from './public.tsx';
-import { api, Link, useApi, useRoute, useT, useLang, useToast, Icon, Empty, Loading, ErrorBox, ago } from './lib.tsx';
+import { api, Link, useApi, useRoute, useT, useLang, useToast, Icon, JobTile, Empty, Loading, ErrorBox, ago } from './lib.tsx';
 
 export type Me = { user: any; workspace: any; credits: number; runsThisMonth: number; limits: any; onboarded: boolean; byok: boolean };
 
@@ -18,16 +18,16 @@ export function Shell({ me, children, pending, onSignOut }: { me: Me; children: 
   return <div className="shell">
     <a href="#main" className="skip">Skip to content</a>
     <aside className="side" aria-label="Primary">
-      <Link to="/app" className="logo"><span className="logo-mark" aria-hidden>क</span>Karya</Link>
+      <Link to="/app" className="logo"><span className="logo-mark" aria-hidden><svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 12.5l4 4 8-9" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg></span>Karya</Link>
       <nav aria-label="Main">{nav.map(item)}<div className="group">Set up</div>{setup.map(item)}<div className="group">Account</div>{account.map(item)}</nav>
       <div style={{ marginTop: 'auto', padding: '16px 12px 0' }} className="stack">
-        <div className="sunk" style={{ fontSize: '.88rem' }}><b>{me.workspace.name}</b><br /><span className="muted">{me.workspace.planName} · {me.byok ? 'your own AI key' : `${me.credits.toLocaleString('en-IN')} credits`}</span></div>
+        <Link to="/app/billing" className="ws-card" style={{ textDecoration: 'none', color: 'inherit' }}><span className="av" aria-hidden>{me.workspace.name.trim().charAt(0).toUpperCase()}</span><span style={{ minWidth: 0 }}><b>{me.workspace.name}</b><span className="muted">{me.workspace.planName} · {me.byok ? 'own AI key' : `${me.credits.toLocaleString('en-IN')} credits`}</span></span></Link>
         <div className="side-links"><a href={`${site}/faq`} target="_blank" rel="noopener">{t('Help and FAQ')}</a><a href={`${site}/`} target="_blank" rel="noopener">{t('Karya website')} ↗</a></div>
       </div>
     </aside>
     <div>
       <header className="topbar">
-        <Link to="/app" className="logo mobile-only"><span className="logo-mark" aria-hidden>क</span>Karya</Link>
+        <Link to="/app" className="logo mobile-only"><span className="logo-mark" aria-hidden><svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 12.5l4 4 8-9" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg></span>Karya</Link>
         <span className="muted ws-name" style={{ fontSize: '.9rem' }}>{me.workspace.name}</span>
         <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
           <button className="sm ghost lang" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')} aria-label={lang === 'en' ? 'Language: English. Switch to हिन्दी' : 'भाषा: हिन्दी। Switch to English'}><span aria-hidden>{lang === 'en' ? 'English · हिन्दी' : 'हिन्दी · English'}</span></button>
@@ -163,7 +163,7 @@ export function Onboarding({ me, done, onSignOut }: { me: Me; done: () => void; 
   const anyConnected = rows.some((p) => p.connection);
   return <div className="wizard-page">
     <header className="auth-head">
-      <span className="logo"><span className="logo-mark" aria-hidden>क</span>Karya</span>
+      <span className="logo"><span className="logo-mark" aria-hidden><svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 12.5l4 4 8-9" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg></span>Karya</span>
       <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
         <a className="btn sm ghost" href={`${site}/faq`} target="_blank" rel="noopener">Help</a>
         <button className="sm ghost" onClick={onSignOut}>Sign out</button>
@@ -199,7 +199,7 @@ export function Onboarding({ me, done, onSignOut }: { me: Me; done: () => void; 
       <h1 id="s2">{picked ? `You picked ${picked.name}. Let's set it up.` : 'What should Karya take off your plate first?'}</h1>
       <p className="ink2">{picked ? `We've ticked ${picked.name} and two automations that go with it. Change them if you like.` : `Pick one job. We've ticked 3 automations for it; change them if you like. You can add any of the ${cat?.templates.length ?? 52} later.`}</p>
       {!cat ? <Loading /> : <>
-        <div className="jobgrid" role="radiogroup" aria-label="Job">{jobs.map((j) => <button key={j.slug} role="radio" aria-checked={job?.slug === j.slug} onClick={() => chooseJob(j.slug, picked?.id)}><b>{j.label}</b><span>{j.sub}</span></button>)}</div>
+        <div className="jobgrid" role="radiogroup" aria-label="Job">{jobs.map((j) => <button key={j.slug} role="radio" aria-checked={job?.slug === j.slug} onClick={() => chooseJob(j.slug, picked?.id)}><JobTile job={j.slug} /><b>{j.label}</b><span>{j.sub}</span></button>)}</div>
         {job && <fieldset className="ticks"><legend>Automations for {job.label.toLowerCase()}</legend>
           {shown.map((id) => { const t = tpl(id); if (!t) return null; return <label key={id} className="tick"><input type="checkbox" checked={ticked.includes(id)} onChange={() => toggle(id)} /><span><b>{t.name}</b><span className="muted">{t.outcome}</span><span className="appchips">{t.apps.map((a: any) => <span key={a.id} className={`chip ${a.live ? 'ok' : ''}`}>{a.name} · {a.live ? 'Live' : 'Preview'}</span>)}</span></span></label>; })}
           {job.ids.length > 4 && !more && <button className="link" onClick={() => setMore(true)}>Show {job.ids.length - 4} more</button>}
@@ -251,37 +251,47 @@ export function Home({ me }: { me: Me }) {
     : aps?.length ? { text: `Approve your first ${aps[0].context.automation} draft. It takes a few seconds, and Karya learns from any edit.`, to: '/app/approvals', label: 'Open Approvals' }
     : toConnect.length ? { text: `Connect ${toConnect[0].name.replace(/ \(.*\)$/, '')} so ${autos.find((a) => a.providers?.includes(toConnect[0].id))?.name ?? 'your automations'} can work with real data.`, to: '/app/connections', label: 'Go to Connections' }
     : { text: 'Add your price list or policies so every draft uses your real facts.', to: '/app/knowledge', label: 'Add to Knowledge' };
+  const { data: cat } = useApi<any>('/api/templates');
+  const jobOf = (tid: string) => cat?.templates?.find((x: any) => x.id === tid)?.job;
+  const on = (autos ?? []).filter((a) => a.status === 'active').length;
   return <div className="home">
-    <div className="page-head"><div><h1>{greet}, {me.user.name.split(' ')[0]}</h1><p>{aps?.length ? `${aps.length} ${aps.length === 1 ? 'draft is' : 'drafts are'} ready for you.` : 'All caught up. Karya is watching your channels.'}</p></div></div>
-    {hasNumbers && <div className="stats" aria-label="This month">
-      <div className="stat"><div className="n">{ins.hoursSaved}</div><div className="l">{t('Hours saved')}</div></div>
-      <div className="stat"><div className="n">{ins.messagesSent}</div><div className="l">{t('Messages sent')}</div></div>
-    </div>}
-    <section className="card" aria-labelledby="needs"><div className="row between"><h2 id="needs" style={{ margin: 0 }}>Needs you</h2>{!!aps?.length && <Link to="/app/approvals">See all {aps.length}</Link>}</div>
-      {!aps ? <Loading /> : aps.length === 0 ? <p className="muted" style={{ marginTop: 12 }}>Nothing needs you right now. New drafts appear here.</p> :
-        <ul className="needs">{aps.slice(0, 3).map((a) => <li key={a.id}><Link to="/app/approvals" className="needs-item">
+    <div className="page-head"><div><h1>{greet}, {me.user.name.split(' ')[0]}</h1><p>{aps?.length ? `${aps.length} ${aps.length === 1 ? 'draft is' : 'drafts are'} ready for you.` : 'All caught up. Karya is watching your channels.'}</p></div>
+      {!!aps?.length && <Link className="btn primary" to="/app/approvals">Review {aps.length === 1 ? 'the draft' : `${aps.length} drafts`}</Link>}</div>
+    <div className="tiles4" aria-label="At a glance">
+      <Link to="/app/approvals" className={`tile${aps?.length ? ' hot' : ''}`}><span className="k">Needs you</span><span className="n">{aps?.length ?? '–'}</span><span className="l">{aps?.length === 1 ? 'draft waiting' : 'drafts waiting'}</span></Link>
+      <Link to="/app/automations" className="tile"><span className="k">Switched on</span><span className="n">{autos ? on : '–'}</span><span className="l">of 52 automations</span></Link>
+      {hasNumbers ? <Link to="/app/insights" className="tile"><span className="k">This month</span><span className="n">{ins.hoursSaved}h</span><span className="l">saved · {ins.messagesSent} messages sent</span></Link> : null}
+      <Link to="/app/billing" className="tile"><span className="k">{me.byok ? 'AI key' : 'Credits'}</span><span className="n">{me.byok ? 'Yours' : me.credits.toLocaleString('en-IN')}</span><span className="l">{me.workspace.planName}</span></Link>
+    </div>
+    {next && <div className="next-card" style={{ marginTop: 16 }}><div className="grow"><div className="k">Next step</div><p>{next.text}</p></div><Link className="btn" to={next.to}>{next.label}</Link></div>}
+    <section aria-labelledby="needs"><div className="section-title"><h2 id="needs">Needs you</h2>{!!aps?.length && <Link to="/app/approvals">See all {aps.length}</Link>}</div>
+      {!aps ? <Loading /> : aps.length === 0 ? <p className="empty-soft">Nothing needs you right now. New drafts appear here.</p> :
+        <ul className="needs" style={{ marginTop: 0 }}>{aps.slice(0, 3).map((a) => <li key={a.id}><Link to="/app/approvals" className="needs-item">
           <div className="row between"><b>{a.context.automation}</b><span className="row" style={{ gap: 6 }}>{a.context.sample && <span className="chip warn">Sample</span>}<Risk r={a.risk} /></span></div>
           <div className="needs-io"><div><span className="lbl">Came in</span>{a.context.kind === 'record' && <span className="chip brand" style={{ marginRight: 6 }}>{a.context.speech?.languageName} voice note</span>}{(a.context.inbound || '').slice(0, 140)}</div>
-            <div><span className="lbl">Karya's draft</span>{(a.draft || '').slice(0, 160)}{(a.draft || '').length > 160 ? '…' : ''}</div></div>
+            <div className="draftish"><span className="lbl">Karya's draft</span>{(a.draft || '').slice(0, 160)}{(a.draft || '').length > 160 ? '…' : ''}</div></div>
           <span className="needs-go">Review and approve →</span></Link></li>)}</ul>}
     </section>
-    <div className="grid2" style={{ marginTop: 16 }}>
-      <section className="card" aria-labelledby="autos"><div className="row between"><h2 id="autos" style={{ margin: 0 }}>Switched on</h2><Link to="/app/automations?tab=store">Find more in the Store</Link></div>
-        {!autos ? <Loading /> : autos.length === 0 ? <p className="muted">Nothing yet.</p> : <ul className="rows">{autos.slice(0, 6).map((a) => <li key={a.id}><Link to={`/app/automations/${a.id}`} className="row between" style={{ textDecoration: 'none', color: 'inherit' }}><span><b>{a.name}</b><br /><span className="muted" style={{ fontSize: '.88rem' }}>{a.runs === 0 ? 'No runs yet' : a.runs === 1 ? '1 run' : `${a.runs} runs`} · {LEVELS[a.autonomy].name}</span></span><span className={`chip ${a.status === 'active' ? 'ok' : ''}`}>{a.status === 'active' ? 'On' : 'Paused'}</span></Link></li>)}</ul>}
-      </section>
-      <section className="card" aria-labelledby="nx"><h2 id="nx">Next step</h2>
-        {!next ? <Loading /> : <><p>{next.text}</p><Link className="btn" to={next.to}>{next.label}</Link></>}
-        <p className="muted" style={{ fontSize: '.88rem', marginTop: 16 }}>{me.byok ? 'Using your own AI key.' : `${me.credits.toLocaleString('en-IN')} credits left on ${me.workspace.planName}.`}</p>
-      </section>
-    </div>
+    <section aria-labelledby="autos"><div className="section-title"><h2 id="autos">Switched on</h2><Link to="/app/automations?tab=store">Find more in the Store</Link></div>
+      {!autos ? <Loading /> : autos.length === 0 ? <p className="empty-soft">Nothing yet. <Link to="/app/automations?tab=store">Open the Store</Link></p> :
+        <ul className="acards">{autos.slice(0, 6).map((a) => <li key={a.id}><AutoCard a={a} job={jobOf(a.templateId)} /></li>)}</ul>}
+    </section>
     <Ask />
   </div>;
+}
+
+export function AutoCard({ a, job }: { a: any; job?: string }) {
+  return <article className={`acard${a.status === 'active' ? ' on' : ''}`}>
+    <div className="acard-top"><JobTile job={job} /><div className="grow"><h3><Link to={`/app/automations/${a.id}`}>{a.name}</Link></h3><p>{a.outcome}</p></div></div>
+    <span />
+    <div className="acard-foot"><span className="meta">{a.runs === 0 ? 'No runs yet' : a.runs === 1 ? '1 run' : `${a.runs} runs`} · {LEVELS[a.autonomy].name}{a.eligibleL2 && a.autonomy < 2 ? ' · ready for auto-send' : ''}</span><span className={`chip ${a.status === 'active' ? 'ok' : ''}`}><span className="dot" aria-hidden />{a.status === 'active' ? 'On' : 'Paused'}</span></div>
+  </article>;
 }
 
 function Ask() {
   const [q, setQ] = useState(''); const [a, setA] = useState<any>(null); const [busy, setBusy] = useState(false);
   const ask = async (e: React.FormEvent) => { e.preventDefault(); if (!q.trim()) return; setBusy(true); try { setA(await api('/api/ask', { body: { question: q } })); } catch (err: any) { setA({ answer: err.message }); } finally { setBusy(false); } };
-  return <section className="card" style={{ marginTop: 16 }} aria-labelledby="ask"><h2 id="ask">Ask your business</h2>
+  return <section className="card" style={{ marginTop: 32 }} aria-labelledby="ask"><h2 id="ask">Ask your business</h2>
     <form onSubmit={ask} className="row" style={{ flexWrap: 'nowrap' }}><label htmlFor="q" className="sr-only">Question</label><input id="q" placeholder="Ask about your own facts, e.g. What are our payment terms?" value={q} onChange={(e) => setQ(e.target.value)} /><button className="primary" disabled={busy}>{busy ? <span className="spinner" aria-hidden /> : 'Ask'}</button></form>
     {a && <div className="sunk" style={{ marginTop: 12 }} aria-live="polite">{a.answer}</div>}
   </section>;
@@ -337,12 +347,12 @@ function ApprovalCard({ a, onDone }: { a: any; onDone: () => void }) {
     {c.sample && <p className="sample-note">This is a sample made from labelled sample data. Try approving or editing it: nothing reaches a real customer. Real ones arrive here the same way.</p>}
     <div className="ap-body">
       <div>
-        <div className="muted" style={{ fontSize: '.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 6 }}>What came in {c.from && <>from <span className="ink2" style={{ textTransform: 'none' }}>{fmtPhone(String(c.from))}</span></>}</div>
+        <div className="lbl">What came in {c.from && <>from <span className="ink2" style={{ textTransform: 'none' }}>{fmtPhone(String(c.from))}</span></>}</div>
         <div className="sunk ap-in">{c.inbound || <span className="muted">Scheduled run, no inbound message</span>}</div>
         {c.rules?.length > 0 && <p className="muted" style={{ fontSize: '.85rem', marginTop: 10 }}>Rules applied: {c.rules.join(' · ')}</p>}
       </div>
       <div>
-        <div className="muted" style={{ fontSize: '.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 6 }}>Karya's draft</div>
+        <div className="lbl wait">Karya's draft · waiting for you</div>
         {editing ? <><label htmlFor={`e-${a.id}`} className="sr-only">Edit draft</label><textarea id={`e-${a.id}`} value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 180 }} autoFocus /></> : <div className="ap-draft">{text}</div>}
         {c.sources?.length > 0 && <p className="muted" style={{ fontSize: '.82rem', marginTop: 8 }}>Used {c.sources.length === 1 ? '1 fact' : `${c.sources.length} facts`} from your Brand Card</p>}
       </div>

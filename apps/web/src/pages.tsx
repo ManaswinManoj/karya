@@ -1,7 +1,7 @@
 // Automations, connections, brand, knowledge, activity, insights, billing, settings, admin.
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, Link, useApi, useRoute, useT, useToast, Icon, Empty, Loading, ErrorBox, Status, ago, inr } from './lib.tsx';
-import { LEVELS, type Me } from './app.tsx';
+import { api, Link, useApi, useRoute, useT, useToast, Icon, JobTile, Empty, Loading, ErrorBox, Status, ago, inr } from './lib.tsx';
+import { LEVELS, AutoCard, type Me } from './app.tsx';
 import { VoiceSender, FieldMapEditor } from './voice.tsx';
 
 const Head = ({ title, sub, children }: { title: string; sub?: string; children?: React.ReactNode }) =>
@@ -28,25 +28,24 @@ export function Automations({ onMe }: { onMe: () => void }) {
   const label = (slug: string) => jobs.find((j) => j.slug === slug)?.label ?? 'Behind the scenes';
   const list: any[] = (cat?.templates ?? []).filter((x: any) => dq || job === 'all' || x.job === job);
   const groups = dq || job !== 'all' ? [{ key: 'r', title: '', items: list }] : [...jobs.map((j) => ({ key: j.slug, title: j.label, items: j.ids.map((id: string) => list.find((x) => x.id === id)).filter(Boolean) })), { key: 'behind', title: 'Behind the scenes', items: list.filter((x) => x.job === 'behind') }];
-  const Row = ({ x }: { x: any }) => <li className="srow">
-    <div className="grow"><b>{x.name}</b><div className="muted">{x.outcome}</div>
-      <div className="appchips">{x.apps.map((a: any) => <span key={a.id} className={`chip ${a.live ? 'ok' : ''}`}>{a.name} · {a.live ? 'Live' : 'Preview'}</span>)}</div></div>
-    {installedIds.has(x.id) ? <span className="chip ok">On</span> : <button className="sm" onClick={() => install(x.id)} aria-label={`Switch on ${x.name}`}>Switch on</button>}
-  </li>;
+  const Row = ({ x }: { x: any }) => <li><article className={`acard${installedIds.has(x.id) ? ' on' : ''}`}>
+    <div className="acard-top"><JobTile job={x.job} /><div className="grow"><h3>{x.name}</h3><p>{x.outcome}</p></div></div>
+    <div className="appchips">{x.apps.map((a: any) => <span key={a.id} className={`chip ${a.live ? 'ok' : ''}`}>{a.name} · {a.live ? 'Live' : 'Preview'}</span>)}</div>
+    <div className="acard-foot"><span className="meta">{x.apps.some((a: any) => a.live) || !x.apps.length ? 'Works today' : 'Try with sample data'}</span>
+      {installedIds.has(x.id) ? <span className="chip ok"><span className="dot" aria-hidden />On</span> : <button className="sm primary" onClick={() => install(x.id)} aria-label={`Switch on ${x.name}`}>Switch on</button>}</div>
+  </article></li>;
   return <>
     <Head title={t('Automations')} sub="Switch on what you need. Each one shows the apps it uses, and asks before doing anything." />
-    <div className="filters" role="group" aria-label="View">
+    <div className="seg" role="group" aria-label="View">
       <button aria-pressed={!showStore} onClick={() => setTab('mine')}>Yours ({mine?.length ?? 0})</button>
       <button aria-pressed={showStore} onClick={() => setTab('store')}>{t('Store')} ({cat ? (dq ? 52 : cat.templates.length) : 52})</button>
     </div>
-    {!showStore ? (!mine ? <Loading /> : <ul className="srows card">{mine.map((a) => <li key={a.id} className="srow"><Link to={`/app/automations/${a.id}`} className="grow" style={{ textDecoration: 'none', color: 'inherit' }}><b>{a.name}</b><div className="muted">{a.outcome}</div>
-      <div className="muted" style={{ fontSize: '.86rem' }}>{a.runs === 0 ? 'No runs yet' : a.runs === 1 ? '1 run' : `${a.runs} runs`} · {LEVELS[a.autonomy].name}{a.eligibleL2 && a.autonomy < 2 ? ' · ready for auto-send' : ''}</div></Link>
-      <span className={`chip ${a.status === 'active' ? 'ok' : ''}`}>{a.status === 'active' ? 'On' : 'Paused'}</span></li>)}</ul>) : <>
-      <div className="field" style={{ maxWidth: 560 }}><label htmlFor="s" className="sr-only">Search automations</label><input id="s" type="search" placeholder="Search: invoice, khata, reviews, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      {!dq && <div className="filters jobchips" role="group" aria-label="Job"><button className="sm" aria-pressed={job === 'all'} onClick={() => pick('all')}>All {cat?.templates?.length ?? 52}</button>{jobs.map((j) => <button key={j.slug} className="sm" aria-pressed={job === j.slug} onClick={() => pick(j.slug)}>{j.label}</button>)}</div>}
+    {!showStore ? (!mine ? <Loading /> : <ul className="acards">{mine.map((a) => <li key={a.id}><AutoCard a={a} job={(cat?.templates ?? []).find((x: any) => x.id === a.templateId)?.job} /></li>)}</ul>) : <>
+      <div className="searchbar"><Icon n="search" size={18} /><label htmlFor="s" className="sr-only">Search automations</label><input id="s" type="search" placeholder="Search: invoice, khata, reviews, WhatsApp…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      {!dq && <div className="filters jobchips" role="group" aria-label="Job"><button className="sm" aria-pressed={job === 'all'} onClick={() => pick('all')}>All {cat?.templates?.length ?? 52}</button>{jobs.map((j) => <button key={j.slug} className="sm" aria-pressed={job === j.slug} onClick={() => pick(j.slug)}><Icon n={j.slug} />{j.label}</button>)}</div>}
       <p className="sr-only" aria-live="polite">{cat ? `${list.length} result${list.length === 1 ? '' : 's'}` : ''}</p>
       {!cat ? <Loading /> : list.length === 0 ? <Empty title={`No automation matches "${dq}"`}>Try "invoice", "reviews" or "follow up".</Empty> :
-        groups.filter((g) => g.items.length).map((g) => <section key={g.key} className="sgroup" aria-label={g.title || 'Results'}>{g.title && <h2>{g.title}</h2>}{dq && <p className="muted">{list.length} result{list.length === 1 ? '' : 's'} for "{dq}"</p>}{job !== 'all' && !dq && <h2>{label(job)}</h2>}<ul className="srows card">{g.items.map((x: any) => <Row key={x.id} x={x} />)}</ul></section>)}
+        groups.filter((g) => g.items.length).map((g) => <section key={g.key} className="sgroup" aria-label={g.title || 'Results'}>{g.title && <h2><JobTile job={g.key} sm />{g.title}</h2>}{dq && <p className="muted">{list.length} result{list.length === 1 ? '' : 's'} for "{dq}"</p>}{job !== 'all' && !dq && <h2><JobTile job={job} sm />{label(job)}</h2>}<ul className="acards">{g.items.map((x: any) => <Row key={x.id} x={x} />)}</ul></section>)}
     </>}
   </>;
 }

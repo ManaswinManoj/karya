@@ -10,14 +10,14 @@ export const signupUrl = (q: { automation?: string; job?: string; industry?: str
 };
 /** +919876543210 → +91 98765 43210 */
 export const fmtTo = (to: string) => (/^\+91\d{10}$/.test(to) ? `+91 ${to.slice(3, 8)} ${to.slice(8)}` : to);
-const appName = (id: string) => (PROVIDERS.find((p) => p.id === id)?.name ?? id).replace(/ \(.*\)$/, '');
+export const appName = (id: string) => (PROVIDERS.find((p) => p.id === id)?.name ?? id).replace(/ \(.*\)$/, '');
 
 export function appBadges(t: Template) {
   return `<ul class="uses" aria-label="Apps it uses">${t.providers.map((id) => `<li>${esc(appName(id))} <span class="tag ${LIVE_PROVIDERS.has(id) ? 'live' : ''}">${LIVE_PROVIDERS.has(id) ? 'Live' : 'Preview'}</span></li>`).join('')}</ul>`;
 }
 
 /** What Karya produced, in the shape that fits the automation. */
-function output(d: TemplateDemo) {
+export function output(d: TemplateDemo) {
   const body = d.drafted || d.actions.find((a) => a.body)?.body || '';
   if (d.record && Object.values(d.record).some((v) => v !== '')) {
     return `<dl class="kv">${Object.entries(d.record).filter(([, v]) => v !== '').slice(0, 6).map(([k, v]) => `<dt>${esc(k.replace(/_/g, ' '))}</dt><dd>${esc(fmtTo(String(v)))}</dd>`).join('')}</dl>`;
@@ -27,7 +27,7 @@ function output(d: TemplateDemo) {
 }
 
 /** The first thing Approve does, plus a note when the automation repeats (e.g. a second reminder). */
-function approveWill(t: Template, d: TemplateDemo) {
+export function approveWill(t: Template, d: TemplateDemo) {
   const a = d.actions[0];
   if (!a) return 'Nothing is sent; it only prepares the work for you.';
   const gated = t.graph.nodes.some((n) => n.kind === 'approval');

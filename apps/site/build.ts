@@ -368,7 +368,7 @@ async function main() {
   const demos = { ta: await runVoiceDemo('ta', 'real_estate_lead'), hi: await runVoiceDemo('hi', 'clinic_appointment'), te: await runVoiceDemo('te', 'order_intake') };
   const gallery: GalleryItem[] = [];
   for (const job of JOBS) { const t = tpl(job.sample); gallery.push({ job, t, d: await demoOf(t), siblings: job.ids.filter((id) => id !== t.id).map(tpl) }); }
-  const home = renderHome(demos, gallery, { faq: GENERAL_FAQ.slice(0, 5), industries: INDUSTRIES, contactEmail: SITE.contactEmail, whatsapp: SITE.whatsapp, liveApps: [...LIVE_APPS].map((id) => provider(id).name.replace(/ \(.*\)$/, '')) });
+  const home = renderHome(demos, gallery, { faq: GENERAL_FAQ.slice(0, 5), industries: INDUSTRIES, contactEmail: SITE.contactEmail, whatsapp: SITE.whatsapp, liveApps: [...LIVE_APPS].map((id) => provider(id).name.replace(/ \(.*\)$/, '')), providers: PROVIDERS.map((p) => ({ id: p.id, name: p.name, live: LIVE_APPS.has(p.id) })) });
   pages.push({ path: '/', kind: 'home', title: 'Karya: AI automations for Indian small businesses', section: '/', signup: signupUrl({ job: JOBS[0].slug, src: 'home' }),
     description: `${TEMPLATES.length} ready-made AI automations for Indian small businesses: payment reminders, invoices, lead follow-ups and customer replies. You approve each one. Start free.`,
     body: home.body, ld: [organizationLd(), faqLd(GENERAL_FAQ.slice(0, 5)),
