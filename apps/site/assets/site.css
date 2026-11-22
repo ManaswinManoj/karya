@@ -701,3 +701,4 @@ html:not(.k3d-on) .beat-apart { text-align: left; justify-content: flex-start; }
 .hero3 .hero-top { position: relative; z-index: 1; }
 .k3d-poster { z-index: 0; }
 .k3d-bp .bp-btn { background: var(--night); border-color: #2e4238; }
+.k3d-bp .bp-btn:hover { background: #1B2E25; color: #F6F3EC; }
