@@ -809,6 +809,8 @@ if (import.meta.main) {
   const contact = process.env.SITE_CONTACT_EMAIL ?? '';
   if (process.env.NODE_ENV === 'production' && (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact) || /@(example\.|karya\.example|test\.)|yourdomain/i.test(contact)))
     console.error('LAUNCH CHECK: SITE_CONTACT_EMAIL is missing or a placeholder. Customers who forget their password have no one to contact.');
+  if (process.env.NODE_ENV === 'production' && !process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY)
+    console.error('LAUNCH CHECK: no ANTHROPIC_API_KEY or OPENAI_API_KEY. Customers without their own key will get demo drafts, not real AI.');
   if (process.env.NODE_ENV === 'production' && !process.env.KARYA_ADMIN_EMAIL) console.warn('KARYA_ADMIN_EMAIL is not set: the first account to sign up becomes platform admin.');
   const db = openDb();
   const port = Number(process.env.PORT ?? 8787);

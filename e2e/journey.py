@@ -40,7 +40,7 @@ def nav(page, label):
 
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+    browser = p.chromium.launch(**({"executable_path": "/usr/bin/google-chrome"} if os.path.exists("/usr/bin/google-chrome") else {}), args=["--no-sandbox"])
     ctx = browser.new_context(viewport={"width": 1366, "height": 900}, bypass_csp=True, locale="en-IN")
     page = ctx.new_page()
     page.on("console", lambda m: m.type == "error" and results["console_errors"].append(m.text))

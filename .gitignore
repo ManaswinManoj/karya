@@ -5,3 +5,4 @@ apps/web/dist/
 .env
 apps/site/dist/
 data/
+e2e/out/
