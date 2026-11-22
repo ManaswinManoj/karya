@@ -4,3 +4,4 @@ apps/web/dist/
 *.db-*
 .env
 apps/site/dist/
+data/
