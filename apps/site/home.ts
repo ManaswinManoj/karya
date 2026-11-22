@@ -107,7 +107,7 @@ function desk(gallery: GalleryItem[]) {
   </div>`;
 }
 
-export function renderHome(demos: Record<'ta' | 'hi' | 'te', VoiceDemo>, gallery: GalleryItem[], opts: { faq: { q: string; a: string }[]; industries: { slug: string; name: string; who: string }[]; contactEmail: string; whatsapp: string; liveApps: string[]; providers: { id: string; name: string; live: boolean }[] }) {
+export function renderHome(demos: Record<'ta' | 'hi' | 'te', VoiceDemo>, gallery: GalleryItem[], opts: { faq: { q: string; a: string }[]; industries: { slug: string; name: string; who: string }[]; contactEmail: string; whatsapp: string; liveApps: string[]; providers: { id: string; name: string; live: boolean }[]; k3d?: { js: string; poster?: string } }) {
   const data = Object.fromEntries(Object.entries(demos).map(([k, v]) => [k, clientData(v)])) as Record<string, CD>;
   const paid = PLANS.filter((p) => ['starter', 'growth', 'pro'].includes(p.id));
   const trial = PLANS[0];
@@ -128,30 +128,73 @@ export function renderHome(demos: Record<'ta' | 'hi' | 'te', VoiceDemo>, gallery
       <a class="btn${i === 0 ? ' primary' : ''} block" href="${p.priceInr === 0 ? signupUrl({ job: first.job.slug, src: 'pricing-home' }) : '/pricing'}">${p.priceInr === 0 ? 'Start free' : `See ${esc(p.name)}`}</a>
       <ul class="ticks"><li>${p.automations >= 999 ? 'All 52 automations' : `${p.automations} automations on`}</li><li>${p.users} ${p.users === 1 ? 'user' : 'users'}</li><li>${p.connections >= 999 ? 'Unlimited' : p.connections} connected apps</li>${p.features.includes('voice') || p.features.includes('transcription') ? '<li>Voice notes in Indian languages</li>' : ''}</ul>
     </li>`;
-  const body = `<section class="hero" aria-labelledby="hero-h">
-  <div class="hero-in">
-    <div class="hero-copy">
-      <a class="pill" href="#demo"><span class="pill-new">New</span> WhatsApp voice notes in 22 Indian languages, straight into your CRM</a>
-      <h1 id="hero-h">Karya does the daily work of your business. You just <em>approve</em>.</h1>
-      <p class="hero-sub"><span class="long">${TEMPLATES.length} ready-made AI automations for Indian small businesses: payment reminders, invoices, lead follow-ups, customer replies, reviews and more. Each one drafts the work and waits for your one tap. Nothing is sent without you.</span><span class="short">${TEMPLATES.length} ready-made automations for Indian small businesses. Karya drafts, you tap Approve.</span></p>
-      <div class="hero-cta" data-guest><a class="btn primary big" data-intent-cta href="${signupUrl({ job: first.job.slug, src: 'home' })}">Start free: ${trial.credits} credits</a><a class="btn big" href="#jobs">See all ${TEMPLATES.length} automations</a></div>
-      <div class="hero-cta" data-member hidden><a class="btn primary big" href="__APP__/app">Open Karya</a><a class="btn big" href="__APP__/app/automations?tab=store">Browse the Store</a></div>
-      <p class="hero-meta">No card needed · Plans from ${inr(paid[0].priceInr)}/month + GST · Bring your own AI key</p>
+  const liveNames = opts.providers.filter((p) => p.live && ['zoho_crm', 'hubspot', 'slack'].includes(p.id)).map((p) => p.name.replace(/ \(.*\)$/, '')).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  const LAYERS = [
+    ['Your approval', 'The glass cap. Nothing is sent, filed or charged until you tap.'],
+    ['Your brand voice', 'Brand Brain keeps your tone, prices and rules in every draft.'],
+    ['The AI draft', 'Reminders, replies and records, written from your own facts.'],
+    [`${TEMPLATES.length} automations, 8 jobs`, 'From getting paid to knowing your numbers.'],
+    ['Your apps', `${liveNames} connect in one click. More are in Preview.`],
+  ];
+  const k = opts.k3d;
+  const body = `${k ? `<canvas id="k3d" class="k3d" aria-hidden="true" data-src="/s/${k.js}"></canvas><div class="k3d-labels" data-k3d-labels aria-hidden="true" data-layers="${esc(JSON.stringify(LAYERS))}"></div>` : ''}
+<section class="hero hero3" aria-labelledby="hero-h">
+  <div class="hero-top">
+    <a class="pill" href="#demo"><span class="pill-new">New</span> WhatsApp voice notes in 22 Indian languages, straight into your CRM</a>
+    <h1 id="hero-h">Karya does the daily work of your business. You just <em>approve</em>.</h1>
+    <p class="hero-sub"><span class="long">${TEMPLATES.length} ready-made AI automations for Indian small businesses: payment reminders, invoices, follow-ups, replies and more. Each one drafts the work and waits for your tap.</span><span class="short">${TEMPLATES.length} ready-made automations for Indian small businesses. Karya drafts, you tap Approve.</span></p>
+    <div class="hero-cta" data-guest><a class="btn primary big" data-intent-cta href="${signupUrl({ job: first.job.slug, src: 'home' })}">Start free: ${trial.credits} credits</a><a class="btn big" href="#jobs">See all ${TEMPLATES.length} automations</a></div>
+    <div class="hero-cta" data-member hidden><a class="btn primary big" href="__APP__/app">Open Karya</a><a class="btn big" href="__APP__/app/automations?tab=store">Browse the Store</a></div>
+    <p class="hero-meta">No card needed · Plans from ${inr(paid[0].priceInr)}/month + GST · Bring your own AI key</p>
+  </div>
+  <div class="stage">
+    <div class="k3d-anchor" data-k3d-anchor aria-hidden="true"></div>
+    ${k?.poster ? `<img class="k3d-poster" src="/s/${k.poster}" alt="" width="1100" height="620" decoding="async" fetchpriority="high">` : ''}
+    <div class="gcard gin"><p class="label">Came in · ${esc(channelOf(first.t))}</p><p class="gtext">${esc(first.d.input)}</p></div>
+    <div class="gcard gdraft" data-hold-card><p class="label wait"><span class="wait-dot" aria-hidden="true"></span>Karya's draft · waiting for you</p><div class="gbody">${output(first.d)}</div>
+      <p class="gsent" hidden><span aria-hidden="true">✓</span> Approved. In Karya this ${esc(first.t.name.toLowerCase().replace(/s$/, ''))} would now go out. This is a sample, so nothing was sent.</p></div>
+    <div class="hold-wrap">
+      <button type="button" class="hold" data-hold aria-describedby="hold-hint"><svg viewBox="0 0 60 60" width="60" height="60" aria-hidden="true"><circle cx="30" cy="30" r="26" class="track"/><circle cx="30" cy="30" r="26" class="prog"/><path d="M20 31l7 7 13-15" class="tk"/></svg><span class="hold-label">Hold to approve</span></button>
+      <p id="hold-hint" class="hold-hint">Press and hold, or hold the key itself. A sample: nothing is sent.</p>
+      <button type="button" class="sound" data-sound aria-pressed="true">Sound on</button>
+      <p class="sr-only" aria-live="polite" data-hold-status></p>
     </div>
-    ${desk(gallery)}
   </div>
 </section>
 
-<section class="band how" aria-labelledby="how-h">
-  <div class="wrap">
+<section class="story" data-k3d-story aria-labelledby="how-h">
+  <div class="beat" data-beat="close"><div class="beat-text">
     <p class="eyebrow">How it works</p>
     <h2 id="how-h">Karya drafts. You approve. It's done.</h2>
     <ol class="how-steps">
-      <li><b>Connect your apps</b><span>Zoho CRM, HubSpot and Slack connect in one click. WhatsApp, Gmail, Tally and more are in Preview: test them with sample data now.</span></li>
+      <li><b>Connect your apps</b><span>${liveNames} connect in one click. WhatsApp, Gmail, Tally and more are in Preview: test them with sample data now.</span></li>
       <li><b>Karya drafts the work</b><span>Reminders, replies, records and reports, in your brand voice and from your own facts. It never makes up prices or dates.</span></li>
       <li><b>You tap Approve</b><span>Or edit first, or skip. Karya learns from your edits, and routine work runs on its own only when you decide.</span></li>
     </ol>
+  </div></div>
+  <div class="beat beat-apart" data-beat="apart"><div class="beat-text">
+    <h2 id="apart-h">What is inside one tap</h2>
+    <p>Five layers, from the apps you already use up to your approval.</p>
+    <ol class="layers">${LAYERS.map(([a, b]) => `<li><b>${esc(a)}</b><span>${esc(b)}</span></li>`).join('')}</ol>
+    <button type="button" class="btn quiet bp-btn" data-blueprint aria-pressed="false">See the blueprint</button>
+  </div></div>
+  <div class="beat beat-right" data-beat="around"><div class="beat-text">
+    <h2 id="around-h">Works inside the tools you already use</h2>
+    <p>${liveNames} are live today. WhatsApp, Gmail, Tally, Razorpay and more are in Preview, so you can try every automation with sample data before you connect anything.</p>
+    <p><a href="/integrations">See every app and its status</a></p>
+  </div></div>
+  <div class="beat" data-beat="together"><div class="beat-text">
+    <h2 id="together-h">Back together, and back to your day</h2>
+    <p>After 20 approvals with few edits, you can let routine drafts send on their own. Anything that moves money or deletes something always waits for a person.</p>
     <p class="strip">Nothing is sent, filed or charged without your approval.</p>
+    <div class="hero-cta" data-guest><a class="btn primary big" data-intent-cta href="${signupUrl({ job: first.job.slug, src: 'home-story' })}">Start free: ${trial.credits} credits</a></div>
+  </div></div>
+</section>
+
+<section class="band try" id="try" aria-labelledby="try-h">
+  <div class="wrap try-grid">
+    <div class="try-copy"><p class="eyebrow">Try it</p><h2 id="try-h">Approve a real sample for any job</h2><p class="sub">Each card is real Karya output on sample data. Approve, edit or skip it: nothing is sent.</p></div>
+    ${desk(gallery)}
   </div>
 </section>
 

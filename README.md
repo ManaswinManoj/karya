@@ -16,7 +16,7 @@ One platform that runs **52 AI automations** for a small business: replies, lead
 
 ## Design (v7)
 
-Brand rules: `docs/BRAND.md`. Website design skill: `.claude/skills/karya-web-design`. App UI skill: `.claude/skills/karya-product-ui` (based on github.com/dickwu/apple-design-skill).
+Brand rules: `docs/BRAND.md`. The homepage 3D key is code in `apps/site/three/` (bundle: `cd apps/web && npm run build:3d`; the built `apps/site/assets/key3d.js` is committed, so `npm start` needs nothing extra). Website design skill: `.claude/skills/karya-web-design`. App UI skill: `.claude/skills/karya-product-ui` (based on github.com/dickwu/apple-design-skill).
 
 ## Run it
 

@@ -193,3 +193,53 @@ The React landing page was replaced by a generated static site served by the sam
 - e2e: 32 of 32 steps pass, with 0 serious or critical axe issues.
 - axe on 72 pages at 2 widths: 0 serious or critical issues.
 - Screenshot walk on desktop and phone: no sideways scroll and no page errors.
+
+## v8: live 3D approval key (3d-web skill)
+
+**References**
+- Neo-Apple glass pin: materials and the high-key studio.
+- Isometric flow: the story of work coming in, being drafted and approved.
+- Wireframe hand: only the wireframe look, used for the blueprint toggle. The "control" theme was dropped as wrong for a trust product.
+- Mindly: the layout, with a centred headline, the object below and glass cards joined by leader lines.
+
+**Object and verb.** The Karya approval key; **hold to approve**. It's the product's own action.
+
+**Geometry.** Everything is procedural, in millimetres (`apps/site/three/sdf.ts`): 2D signed-distance shapes, smooth union, marching squares, then extrude.
+- 7 parts: base 64×64×6, housing 56/44, a heat-tinted spring, a lathe core Ø14, a lacquered keycap 42×42, a marigold tick (two melted capsules) and a glass cap 46×46.
+- No model or video files.
+
+**Look and lighting**
+- Every part has two materials, one for the face and one for the edge: anisotropic brushed metal (textures made in code), clearcoat lacquer, iridescent steel and transmission glass.
+- Lighting is a PMREM studio (softbox plus two strip lights) scaled to the page brightness and rotated by the cursor, or by phone tilt after the first hold.
+- The canvas background is pre-compensated for ACES, so it lands exactly on the page paper colour.
+
+**Scroll story**
+- Cues are pinned to the story beats and framed by size, so they work on phones too: hero → close-up (1/12 slow motion) → apart (staggered explode, two-column glass labels) → around → back together.
+- The hero cue is glued to the stage, so the key scrolls with the page.
+- A blueprint toggle swaps every surface for its edges on the night colour.
+
+**Hold interaction**
+- One controller handles mouse, touch, the key itself (raycast), keyboard (hold Space or Enter) and screen readers (a plain activation approves at once).
+- The click sound is made in code with Web Audio; there's a sound toggle and the setting is remembered.
+- The sample says "nothing was sent".
+
+**Finish and performance**
+- Post: MSAA HDR → bloom (threshold above the paper, so only glints and the core glow) → ACES → grain.
+- Adaptive quality: pixel ratio capped at 1.75 on phones; if it drops below 40 fps it lowers resolution, then turns bloom off.
+- Shaders compile behind a poster, which is a still rendered from the same scene. Rendering pauses when the story is off screen.
+
+**Fallbacks.** With reduced motion, Save-Data or no WebGL2, the 3D never loads. The poster shows and the story becomes a normal section. All text is in the HTML for search engines and AI crawlers.
+
+**Size.** `key3d.js` is 157 kB gzipped and loads only on the homepage, after the page is idle. The poster is 9 kB. Rebuild with `cd apps/web && npm run build:3d`.
+
+**App**
+- The key still is used on the sign-in and sign-up pages and on the "Nothing waiting" screen.
+- There's a one-time "Your first approval" card that points to Connections and the Store.
+- Frosted top bar and toasts.
+- Sample approvals now say "nothing was sent" instead of "sent".
+
+**Verified**
+- 81 tests pass; audit 72 pages with 0 issues.
+- e2e: 32 of 32 steps pass, with 0 serious or critical axe issues.
+- axe on 72 pages at 2 widths, and on the homepage with 3D on (desktop, phone and blueprint): 0 issues.
+- WebGL screenshots of every beat on desktop and phone, plus the reduced-motion poster.

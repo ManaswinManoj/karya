@@ -7,7 +7,7 @@ export const abs = (path: string) => `${SITE.origin}${path === '/' ? '/' : path}
 /** JSON-LD as a data block. `<` is escaped so text can never close the script element. */
 export const jsonLd = (o: unknown) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, '\\u003c')}</script>`;
 
-export interface Asset { css: string; homeJs: string; siteJs: string; bootJs: string }
+export interface Asset { css: string; homeJs: string; siteJs: string; bootJs: string; k3dJs?: string; k3dPoster?: string }
 export interface Page {
   path: string; title: string; description: string; body: string;
   ld?: unknown[]; crumbs?: { name: string; path: string }[];

@@ -1,6 +1,7 @@
 // Sign up, sign in and forgot password. They share the website's look, link back to it, and send people on to
 // exactly where they were going (?next=/app/...).
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import keyImg from './key.webp';
 import { api, Link, useApi, useRoute } from './lib.tsx';
 
 /** The website's address. Empty when the website and the app run on the same server. */
@@ -39,7 +40,7 @@ function AuthFrame({ title, sub, children, aside }: { title: string; sub: string
     </header>
     <main className="auth" id="main" tabIndex={-1}>
       <div className="card"><h1>{title}</h1><p className="ink2">{sub}</p>{children}</div>
-      {aside && <aside className="auth-aside">{aside}</aside>}
+      {aside && <aside className="auth-aside"><img className="aside-key" src={keyImg} alt="" width={540} height={390} />{aside}</aside>}
     </main>
     <footer className="auth-foot">
       <a href={`${site}/security`}>Security and data</a><a href={`${site}/pricing`}>Pricing</a><a href={`${site}/faq`}>Help and FAQ</a>

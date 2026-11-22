@@ -1,7 +1,7 @@
 // Static site generator for the public website. Every page is real HTML (no JavaScript needed to read it),
 // so search engines and AI crawlers that do not run JavaScript see everything.
 // Run: node --no-warnings apps/site/build.ts   → apps/site/dist
-import { mkdirSync, writeFileSync, readFileSync, rmSync, copyFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, rmSync, copyFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import {
@@ -361,6 +361,8 @@ async function main() {
     homeJs: asset(join(ROOT, 'assets/home.js'), 'home.js'),
     siteJs: asset(join(ROOT, 'assets/site.js'), 'site.js'),
     bootJs: asset(join(ROOT, 'assets/boot.js'), 'boot.js'),
+    k3dJs: asset(join(ROOT, 'assets/key3d.js'), 'key3d.js'),
+    k3dPoster: existsSync(join(ROOT, 'assets/key-poster.webp')) ? asset(join(ROOT, 'assets/key-poster.webp'), 'key-poster.webp') : undefined,
   };
   for (const f of readdirSync(join(ROOT, 'assets/fonts'))) copyFileSync(join(ROOT, 'assets/fonts', f), join(OUT, 's/fonts', f));
   for (const f of ['og.png', 'logo.png', 'favicon.svg']) copyFileSync(join(ROOT, 'assets', f), join(OUT, 's', f));
@@ -368,7 +370,7 @@ async function main() {
   const demos = { ta: await runVoiceDemo('ta', 'real_estate_lead'), hi: await runVoiceDemo('hi', 'clinic_appointment'), te: await runVoiceDemo('te', 'order_intake') };
   const gallery: GalleryItem[] = [];
   for (const job of JOBS) { const t = tpl(job.sample); gallery.push({ job, t, d: await demoOf(t), siblings: job.ids.filter((id) => id !== t.id).map(tpl) }); }
-  const home = renderHome(demos, gallery, { faq: GENERAL_FAQ.slice(0, 5), industries: INDUSTRIES, contactEmail: SITE.contactEmail, whatsapp: SITE.whatsapp, liveApps: [...LIVE_APPS].map((id) => provider(id).name.replace(/ \(.*\)$/, '')), providers: PROVIDERS.map((p) => ({ id: p.id, name: p.name, live: LIVE_APPS.has(p.id) })) });
+  const home = renderHome(demos, gallery, { faq: GENERAL_FAQ.slice(0, 5), industries: INDUSTRIES, contactEmail: SITE.contactEmail, whatsapp: SITE.whatsapp, liveApps: [...LIVE_APPS].map((id) => provider(id).name.replace(/ \(.*\)$/, '')), providers: PROVIDERS.map((p) => ({ id: p.id, name: p.name, live: LIVE_APPS.has(p.id) })), k3d: { js: assets.k3dJs!, poster: assets.k3dPoster } });
   pages.push({ path: '/', kind: 'home', title: 'Karya: AI automations for Indian small businesses', section: '/', signup: signupUrl({ job: JOBS[0].slug, src: 'home' }),
     description: `${TEMPLATES.length} ready-made AI automations for Indian small businesses: payment reminders, invoices, lead follow-ups and customer replies. You approve each one. Start free.`,
     body: home.body, ld: [organizationLd(), faqLd(GENERAL_FAQ.slice(0, 5)),

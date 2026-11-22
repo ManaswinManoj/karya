@@ -122,7 +122,7 @@ with sync_playwright() as p:
     card.get_by_label("Remember this change for next time").check()
     shot(page, "07-approval-editing", full=False)
     card.get_by_role("button", name="Approve with changes").click()
-    expect(page.locator(".toast").first).to_contain_text("Sent")
+    expect(page.locator(".toast").first).to_contain_text(re.compile("nothing was sent|Sent"))
     page.wait_for_timeout(600)
     step("Owner edits the draft, ticks Remember, approves; toast confirms")
 

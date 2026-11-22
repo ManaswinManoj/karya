@@ -1,5 +1,6 @@
 // Signed-in app: shell, onboarding, home, approvals.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import keyImg from './key.webp';
 import { RecordApproval } from './voice.tsx';
 import { useSite, readIntent, type Intent } from './public.tsx';
 import { api, Link, useApi, useRoute, useT, useLang, useToast, Icon, JobTile, Empty, Loading, ErrorBox, ago } from './lib.tsx';
@@ -312,17 +313,26 @@ export function Approvals({ onChange }: { onChange: () => void }) {
   const t = useT(); const toast = useToast();
   const { data, error, loading, reload } = useApi<any[]>('/api/approvals');
   const refresh = () => { reload(); onChange(); };
+  // The first approval is the moment the product makes sense: mark it once, then point at real data.
+  const [celebrate, setCelebrate] = useState(false);
+  const firstOk = () => { try { if (localStorage.getItem('karya_first_approval')) return; localStorage.setItem('karya_first_approval', '1'); } catch { return; } setCelebrate(true); };
   const low = (data ?? []).filter((a) => a.risk === 'low' && a.context.editable);
   const batch = async () => { const r = await api('/api/approvals/batch-approve', { body: { ids: low.map((a) => a.id) } }); toast({ text: `${r.approved} approved and sent.` }); refresh(); };
   return <>
     <div className="page-head"><div><h1>{t('Approvals')}</h1><p>Read, tweak if needed, and approve. Urgent ones are on top.</p></div>{low.length > 1 && <button onClick={batch}>{t('Approve all low-risk')} ({low.length})</button>}</div>
     {error && <ErrorBox msg={error} retry={reload} />}
-    {loading && !data ? <Loading /> : data!.length === 0 ? <Empty title={t('Nothing waiting')} action={<Link to="/app/automations" className="btn">Run an automation</Link>}>When a message needs a reply, the draft will be here with everything you need to decide.</Empty> :
-      <div className="stack">{data!.map((a) => a.context.kind === 'record' ? <RecordApproval key={a.id} a={a} onDone={refresh} /> : <ApprovalCard key={a.id} a={a} onDone={refresh} />)}</div>}
+    {celebrate && <section className="celebrate" role="status" aria-labelledby="cel-h">
+      <img src={keyImg} alt="" width={180} height={130} />
+      <div className="grow"><h2 id="cel-h">Your first approval</h2><p>That is how every Karya job works: it drafts, you approve, and only then does anything go out. Next, let it work on real data.</p>
+        <div className="row"><Link className="btn primary" to="/app/connections">Connect your apps</Link><Link className="btn" to="/app/automations?tab=store">Switch on another automation</Link></div></div>
+      <button className="ghost sm cel-x" onClick={() => setCelebrate(false)} aria-label="Close">✕</button>
+    </section>}
+    {loading && !data ? <Loading /> : data!.length === 0 ? (celebrate ? null : <div className="caught"><img src={keyImg} alt="" width={270} height={195} /><h2>{t('Nothing waiting')}</h2><p>You are all caught up. When a message needs a reply, the draft appears here with everything you need to decide.</p><Link to="/app/automations" className="btn">Run an automation</Link></div>) :
+      <div className="stack">{data!.map((a) => a.context.kind === 'record' ? <RecordApproval key={a.id} a={a} onDone={refresh} /> : <ApprovalCard key={a.id} a={a} onDone={refresh} onApproved={firstOk} />)}</div>}
   </>;
 }
 
-function ApprovalCard({ a, onDone }: { a: any; onDone: () => void }) {
+function ApprovalCard({ a, onDone, onApproved }: { a: any; onDone: () => void; onApproved?: () => void }) {
   const t = useT(); const toast = useToast();
   const [editing, setEditing] = useState(false); const [text, setText] = useState(a.draft);
   const [rejecting, setRejecting] = useState(false); const [reason, setReason] = useState(''); const [note, setNote] = useState('');
@@ -332,8 +342,8 @@ function ApprovalCard({ a, onDone }: { a: any; onDone: () => void }) {
     setBusy(true);
     try {
       const r = await api(`/api/approvals/${a.id}/approve`, { body: { text: edited ? text : undefined, remember } });
-      toast({ text: r.learned?.length ? `Sent. Karya learned: ${r.learned[0]}` : edited ? 'Sent with your changes. Karya noted them.' : 'Approved and sent.' });
-      onDone();
+      toast({ text: a.context.sample ? `Approved. It was a sample, so nothing was sent.${r.learned?.length ? ` Karya learned: ${r.learned[0]}` : edited ? ' Karya noted your changes.' : ''}` : r.learned?.length ? `Sent. Karya learned: ${r.learned[0]}` : edited ? 'Sent with your changes. Karya noted them.' : 'Approved and sent.' });
+      onApproved?.(); onDone();
     } catch (e: any) { toast({ text: e.message, kind: 'bad' }); setBusy(false); }
   };
   const reject = async () => {

@@ -273,3 +273,105 @@
     io.observe(desk);
   }
 })();
+
+/* 3D hero: load the live key only when it will help (WebGL2, motion allowed, not saving data), after the page is idle.
+   Without it the poster image and every word of the story are already in the HTML. */
+(function () {
+  'use strict';
+  var c = document.getElementById('k3d');
+  if (!c) return;
+  var rm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var sd = navigator.connection && navigator.connection.saveData;
+  var gl = false;
+  try { var t = document.createElement('canvas'); gl = !!t.getContext('webgl2'); } catch (e) {}
+  if (rm || sd || !gl) return;
+  var go = function () { import(c.getAttribute('data-src')).catch(function () {}); };
+  if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 1500 }); else setTimeout(go, 300);
+})();
+
+/* Hold to approve: the product's own action. Works with mouse, touch, keyboard (hold Space or Enter) and
+   screen readers (a plain activation approves at once). The 3D key listens to the same events. */
+(function () {
+  'use strict';
+  var btn = document.querySelector('[data-hold]');
+  if (!btn) return;
+  var card = document.querySelector('[data-hold-card]');
+  var sent = card && card.querySelector('.gsent');
+  var label = btn.querySelector('.hold-label');
+  var ring = btn.querySelector('.prog');
+  var status = document.querySelector('[data-hold-status]');
+  var soundBtn = document.querySelector('[data-sound]');
+  var DUR = 1100, C = 2 * Math.PI * 26, t0 = 0, raf = 0, p = 0, holding = false, done = false, justHeld = false, lastBeat = -1;
+  ring.style.strokeDasharray = C; ring.style.strokeDashoffset = C;
+
+  var soundOn = true;
+  try { soundOn = localStorage.getItem('karya_sound') !== 'off'; } catch (e) {}
+  var ac = null;
+  function syncSound() { if (!soundBtn) return; soundBtn.setAttribute('aria-pressed', String(soundOn)); soundBtn.textContent = soundOn ? 'Sound on' : 'Sound off'; }
+  syncSound();
+  if (soundBtn) soundBtn.addEventListener('click', function () { soundOn = !soundOn; try { localStorage.setItem('karya_sound', soundOn ? 'on' : 'off'); } catch (e) {} syncSound(); });
+  function unlock() { if (!soundOn) return; try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch (e) { ac = null; } }
+  /* every sound is filtered noise made here: no audio files */
+  function burst(dur, freq, q, gain, delay) {
+    if (!ac || !soundOn) return;
+    var n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 4);
+    var s = ac.createBufferSource(); s.buffer = b;
+    var f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+    var g = ac.createGain(); g.gain.value = gain;
+    s.connect(f); f.connect(g); g.connect(ac.destination); s.start(ac.currentTime + (delay || 0));
+  }
+
+  function emit(name, detail) { window.dispatchEvent(new CustomEvent(name, { detail: detail })); }
+  function set(v) { p = v; ring.style.strokeDashoffset = C * (1 - v); emit('k3d:hold', { p: v }); }
+  function loop() {
+    if (!holding) return;
+    var v = Math.min(1, (performance.now() - t0) / DUR);
+    var beat = Math.floor(v * 8);
+    if (beat !== lastBeat) { lastBeat = beat; burst(0.025, 2000 + v * 2000, 7, 0.22); }
+    set(v);
+    if (v >= 1) { finish(); return; }
+    raf = requestAnimationFrame(loop);
+  }
+  var wait = card && card.querySelector('.label.wait'), waitText = wait ? wait.lastChild.textContent : '';
+  function reset() { done = false; btn.classList.remove('done'); if (card) card.classList.remove('sent'); if (sent) sent.hidden = true; if (wait) wait.lastChild.textContent = waitText; label.textContent = 'Hold to approve'; }
+  function startHold() {
+    if (holding) return;
+    if (done) reset();
+    holding = true; t0 = performance.now(); lastBeat = -1; unlock(); btn.classList.add('holding'); loop();
+  }
+  function stopHold() {
+    if (!holding) return;
+    holding = false; cancelAnimationFrame(raf); btn.classList.remove('holding');
+    if (done) return;
+    var from = p, s0 = performance.now();
+    (function back() { var k = Math.min(1, (performance.now() - s0) / 220); set(from * (1 - k)); if (k < 1 && !holding) requestAnimationFrame(back); })();
+    if (from > 0.08 && from < 1) { label.textContent = 'Keep holding'; setTimeout(function () { if (!done && !holding) label.textContent = 'Hold to approve'; }, 1400); }
+  }
+  function finish() {
+    holding = false; done = true; justHeld = true; btn.classList.remove('holding'); btn.classList.add('done');
+    burst(0.06, 900, 2, 0.6); burst(0.12, 3200, 8, 0.25, 0.04);
+    emit('k3d:approved'); set(0);
+    if (card) card.classList.add('sent'); if (sent) sent.hidden = false; if (wait) wait.lastChild.textContent = "Karya's draft · approved by you";
+    label.textContent = 'Approved · hold again';
+    if (status) status.textContent = 'Sample approved. Nothing was sent.';
+    if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {}
+  }
+  btn.addEventListener('pointerdown', function (e) { if (e.button > 0) return; e.preventDefault(); startHold(); });
+  window.addEventListener('pointerup', stopHold);
+  window.addEventListener('pointercancel', stopHold);
+  btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  btn.addEventListener('keydown', function (e) { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startHold(); } });
+  btn.addEventListener('keyup', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); stopHold(); } });
+  btn.addEventListener('click', function (e) {
+    if (e.detail === 0 && !justHeld && !holding) { if (done) reset(); else { set(1); finish(); } }
+    justHeld = false;
+  });
+
+  var bp = document.querySelector('[data-blueprint]');
+  if (bp) bp.addEventListener('click', function () {
+    var on = bp.getAttribute('aria-pressed') !== 'true';
+    bp.setAttribute('aria-pressed', String(on)); bp.textContent = on ? 'Back to the finished key' : 'See the blueprint';
+    emit('k3d:blueprint', { on: on });
+  });
+})();

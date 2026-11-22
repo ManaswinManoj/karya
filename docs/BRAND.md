@@ -91,3 +91,18 @@ No exclamation marks. No "revolutionary", "seamless" or "supercharge".
 - No invented customers, logos, ratings or counts.
 - Every sample is labelled "Sample".
 - Every integration is labelled Live or Preview.
+
+## The approval key (3D brand object)
+The key is the brand's physical form:
+- green clearcoat lacquer keycap;
+- marigold metal tick;
+- warm satin aluminium (#CFC7BA) with polished edges;
+- a glass cap.
+
+It always sits on paper in a bright studio, with a peach stone sphere as the only decoration.
+
+Rules:
+- Its verb is "hold to approve".
+- Never show it sending anything real.
+- In the app it appears only as a still (sign-in, empty states, first-approval card), never in work screens.
+- Blueprint mode (mint edges on the night colour) is the one dark treatment.
