@@ -14,14 +14,15 @@ You need three things, about 15 minutes in total.
 
 ## 2. Keys for speech and AI (5 min)
 - **Sarvam** (speech): sign up at **dashboard.sarvam.ai** → API keys → create a key. New accounts get free credits.
-- **Anthropic** (AI that fills the fields) at console.anthropic.com. Without it Karya uses its demo writer, which only understands the built-in sample notes, so a real voice note needs this key.
+- **OpenAI or Anthropic** (AI that fills the fields): a key from platform.openai.com or console.anthropic.com. Without it Karya uses its demo writer, which only understands the built-in sample notes, so a real voice note needs this key.
 - **ffmpeg** (converts the audio for Sarvam). In PowerShell: `winget install Gyan.FFmpeg`, then close and reopen Cursor.
 
 ## 3. Start Karya with your keys
 ```powershell
 cd karya
 Copy-Item .env.local.example .env.local
-notepad .env.local        # paste ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, SARVAM_API_KEY, ANTHROPIC_API_KEY; save
+notepad .env.local        # paste ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, SARVAM_API_KEY, OPENAI_API_KEY (or ANTHROPIC_API_KEY); save
+npm run check:local       # checks every key and prints the exact redirect URI to register
 npm run build:web
 npm run build:site
 npm run start:local

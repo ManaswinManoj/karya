@@ -18,7 +18,8 @@
     "typecheck": "tsc -p . && cd apps/web && tsc -p .",
     "start:web": "KARYA_ROLE=web node --no-warnings apps/api/src/server.ts",
     "start:worker": "KARYA_ROLE=worker node --no-warnings apps/api/src/server.ts",
-    "start:local": "node --no-warnings --env-file-if-exists=.env.local apps/api/src/server.ts"
+    "start:local": "node --no-warnings --env-file-if-exists=.env.local apps/api/src/server.ts",
+    "check:local": "node --no-warnings --env-file-if-exists=.env.local apps/api/src/check-local.ts"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

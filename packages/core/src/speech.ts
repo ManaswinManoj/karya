@@ -117,7 +117,7 @@ async function sarvamCall(key: string, wav: Buffer, mode: 'transcribe' | 'transl
 
 export interface TranscribeOptions {
   sarvamKey?: string;
-  model?: string;                                   // default saaras:v3
+  model?: string;                                   // default saaras:v4
   demoSample?: string;                              // 'ta' | 'hi' | 'te' in demo mode
   given?: { transcript: string; language?: string; english?: string };   // transcript already available
   translateText?: (native: string, language: string) => Promise<string>; // used when only a native transcript is given
@@ -144,7 +144,7 @@ export async function transcribeAudio(audio: Buffer | null, o: TranscribeOptions
   const durationSec = Math.round(wavSeconds(wav));
   if (durationSec > 15 * 60) throw new Error('audio is longer than 15 minutes; split it or use the batch flow');
   const chunks = splitWav(wav, 25);
-  const model = o.model ?? 'saaras:v3';
+  const model = o.model ?? 'saaras:v4';   // Sarvam's recommended model; v3 is legacy
   const native: string[] = [], english: string[] = []; let language = '';
   for (const c of chunks) {
     const [t, e] = await Promise.all([sarvamCall(o.sarvamKey, c, 'transcribe', model), sarvamCall(o.sarvamKey, c, 'translate', model)]);
