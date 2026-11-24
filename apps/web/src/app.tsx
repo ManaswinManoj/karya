@@ -111,7 +111,9 @@ export function Onboarding({ me, done, onSignOut }: { me: Me; done: () => void; 
   };
   const switchOn = async (ids: string[]) => {
     const out: any[] = [];
-    for (const id of ids) out.push(await api('/api/automations', { body: { templateId: id } }));
+    // Safe to repeat: a retry after a half-finished first attempt reuses what is already on instead of hitting the plan limit.
+    const have: any[] = await api('/api/automations');
+    for (const id of ids) out.push(have.find((a) => a.templateId === id && a.status === 'active') ?? await api('/api/automations', { body: { templateId: id } }));
     const voice = out.find((a) => a.templateId === 'voice-to-crm');
     if (voice) {
       const d = await api(`/api/automations/${voice.id}`);
