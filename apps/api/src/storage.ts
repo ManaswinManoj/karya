@@ -3,7 +3,7 @@
 // No SDK: requests are signed with AWS Signature V4 using node:crypto.
 import { createHash, createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync, readFileSync, unlinkSync, existsSync } from 'node:fs';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, sep } from 'node:path';
 
 export interface Storage { kind: 'local' | 's3'; put(key: string, data: Buffer, mime: string): Promise<void>; get(key: string): Promise<Buffer | null>; del(key: string): Promise<void> }
 
@@ -13,7 +13,7 @@ export class LocalStorage implements Storage {
   constructor(root: string) { this.root = resolve(root); }
   private path(key: string) {
     const p = resolve(this.root, key);
-    if (!p.startsWith(this.root + '/')) throw new Error('bad storage key');
+    if (!p.startsWith(this.root + sep)) throw new Error('bad storage key');
     return p;
   }
   async put(key: string, data: Buffer) { const p = this.path(key); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, data, { mode: 0o600 }); }
